@@ -11,7 +11,6 @@ import android.graphics.Insets
 import android.hardware.biometrics.BiometricManager
 import android.net.Uri
 import android.os.Looper
-import android.telecom.Call
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -65,37 +64,6 @@ class AdwaitaScreensTest {
    assertNotNull(text.text.toString(), text.layout)
    for (line in 0 until text.layout.lineCount) assertTrue("Text exceeds its container: ${text.text}", text.layout.getLineMax(line) <= text.width - text.paddingLeft - text.paddingRight + 2)
   }
- }
- @Test fun dialerEditsAtTheCursorDeletesAndRetainsItsDraftOnRecreation() {
-  configure()
-  val controller = Robolectric.buildActivity(DialerActivity::class.java, Intent(Intent.ACTION_DIAL, Uri.parse("tel:15550123"))).setup()
-  try {
-   val activity = controller.get(); val field = activity.findViewById<EditText>(R.id.phone_number)
-   field.setSelection(field.length())
-   views(root(activity)).first { it.contentDescription == "Key 4" }.performClick()
-   assertEquals("155501234", field.text.toString())
-   activity.findViewById<View>(R.id.phone_delete).performClick(); assertEquals("15550123", field.text.toString())
-   field.setSelection(0, 4); views(root(activity)).first { it.contentDescription == "Key 2" }.performClick()
-   assertEquals("20123", field.text.toString())
-   capture(activity, "phone-dialer-light")
-   controller.recreate(); assertEquals("20123", controller.get().findViewById<EditText>(R.id.phone_number).text.toString())
-   controller.get().findViewById<View>(R.id.phone_delete).performLongClick()
-   assertEquals("", controller.get().findViewById<EditText>(R.id.phone_number).text.toString())
-  } finally { controller.pause().stop().destroy() }
- }
- @Test fun dialerHonorsSavedDarkAppearanceAndKeyboardSafeAreasAtLargeText() {
-  configure(dark = true, small = true)
-  val controller = Robolectric.buildActivity(DialerActivity::class.java).setup()
-  try {
-   val activity = controller.get(); val view = root(activity)
-   assertEquals(Color.rgb(36, 36, 36), AdwaitaUi(activity).window)
-   val insets = WindowInsets.Builder().setInsets(WindowInsets.Type.systemBars(), Insets.of(0, 24, 0, 30))
-    .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 280)).build()
-   view.dispatchApplyWindowInsets(insets)
-   assertEquals(24, view.paddingTop); assertEquals(280, view.paddingBottom)
-   view.dispatchApplyWindowInsets(WindowInsets.Builder().build())
-   capture(activity, "phone-dialer-large-text-dark"); assertTextFits(activity)
-  } finally { controller.pause().stop().destroy() }
  }
  private class Credential : AuthenticationCredential {
   var resets = 0
@@ -172,31 +140,6 @@ class AdwaitaScreensTest {
    assertTrue("Dialog actions stack for large text", positive.top >= negative.bottom || negative.top >= positive.bottom)
    assertTrue(positive.height >= AdwaitaUi(controller.get()).dp(48))
    dialog.dismiss()
-  } finally { controller.pause().stop().destroy(); service.destroy() }
- }
- @Test fun incomingAndActiveCallsRenderOfflineAndKeepTheKeypadAcrossRecreation() {
-  configure(dark = true)
-  val service = Robolectric.buildService(UnityInCallService::class.java).create()
-  val details = Shadow.newInstanceOf(Call.Details::class.java)
-  ReflectionHelpers.setField(details, "mHandle", Uri.parse("tel:15550123"))
-  ReflectionHelpers.setField(details, "mCallerDisplayName", "Alex Morgan")
-  ReflectionHelpers.setField(details, "mConnectTimeMillis", System.currentTimeMillis() - 45000)
-  ReflectionHelpers.setField(details, "mCallCapabilities", Call.Details.CAPABILITY_HOLD)
-  val call = Shadow.newInstanceOf(Call::class.java)
-  ReflectionHelpers.setField(call, "mDetails", details); ReflectionHelpers.setField(call, "mState", Call.STATE_RINGING)
-  ReflectionHelpers.setField(call, "mCallbackRecords", java.util.concurrent.CopyOnWriteArrayList<Any>())
-  service.get().onCallAdded(call)
-  val controller = Robolectric.buildActivity(PhoneCallActivity::class.java).setup()
-  try {
-   assertNull(CompanionService.instance)
-   assertTrue(button(controller.get(), "Answer").isEnabled)
-   capture(controller.get(), "phone-incoming-dark")
-   ReflectionHelpers.setField(call, "mState", Call.STATE_ACTIVE); CompanionEvents.changed(); shadowOf(Looper.getMainLooper()).idle()
-   button(controller.get(), "Keypad").performClick()
-   assertEquals(12, views(root(controller.get())).count { it.contentDescription?.startsWith("Key ") == true })
-   capture(controller.get(), "phone-call-dark")
-   controller.recreate(); assertNotNull(button(controller.get(), "Hide keypad"))
-   service.get().onCallRemoved(call); shadowOf(Looper.getMainLooper()).idle(); assertTrue(controller.get().isFinishing)
   } finally { controller.pause().stop().destroy(); service.destroy() }
  }
  @Test fun styledChoiceDialogKeepsNativeSelectionAndCancelSemantics() {

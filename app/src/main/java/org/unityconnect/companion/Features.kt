@@ -23,7 +23,7 @@ interface Feature {
 abstract class Module(protected val service: CompanionService, final override val id: String) : Feature {
  protected fun granted(permission: String) = service.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
  protected fun enabled() = service.getSharedPreferences("settings", 0).getBoolean("enable.$id", id == "clipboard" || !sensitive())
- private fun sensitive() = id in listOf("notifications", "notification_actions", "sms", "call_notifications", "call_control", "clipboard", "files", "photos", "browsing", "media", "audio", "remote_input", "lock", "screen", "authentication", "samsung_routines", "phone_connectivity")
+ private fun sensitive() = id in listOf("notifications", "notification_actions", "sms", "call_notifications", "call_control", "clipboard", "files", "photos", "browsing", "media", "audio", "remote_input", "lock", "screen", "scrcpy", "unlock", "authentication", "samsung_routines", "phone_connectivity")
  protected fun status(ok: Boolean = true, reason: String = "") = when {
   !enabled() -> cap(id, "disabled", "Enable this feature on your phone")
   !ok -> cap(id, "permission_required", reason)
@@ -139,6 +139,9 @@ class HotspotFeature(service: CompanionService) : Module(service, "hotspot") {
  }
 }
 class FeatureRegistry(val service: CompanionService) {
+ internal val privileged = ShizukuScrcpy(service)
+ val scrcpy = ScrcpyFeature(service)
+ val unlock = PhoneUnlock(service)
  val battery = Battery(service)
  val network = NetworkStatus(service)
  val calls = CallNotifications(service)
@@ -160,15 +163,15 @@ class FeatureRegistry(val service: CompanionService) {
   object : Module(service, "connectivity") { override fun capability() = cap(id, reason = "Pinned TLS over simultaneous Bluetooth and Wi-Fi / LAN connections") },
   NotificationFeature(service), NotificationActions(service), sms, calls,
   callControl,
-  clipboard, files, PhotoFeature(service), UrlFeature(service), BrowseFeature(service), media, desktopMedia, sound, audio, lock, screen, authentication,
+  clipboard, files, PhotoFeature(service), UrlFeature(service), BrowseFeature(service), media, desktopMedia, sound, audio, lock, screen, scrcpy, unlock, authentication,
   object : Module(service, "media_artwork") { override fun capability() = if (desktopMedia.capability().optString("status")=="available") cap(id, reason="Track-scoped 1024-pixel cover updates") else cap(id,"disabled","Enable media controls") },
   RingerFeature(service), find, RemoteInputFeature(service),
   HotspotFeature(service), SamsungRoutines(service), phoneConnectivity
  ).associateBy { it.id }
- fun capabilities() = JSONArray(modules.values.map { it.capability() })
+ fun capabilities(computerPin:String?=null) = JSONArray(modules.values.map { if(it.id=="authentication" && computerPin!=null) authentication.capabilityFor(computerPin) else it.capability() })
  fun publish() {
-  authentication.settingsChanged(); audio.settingsChanged(); screen.settingsChanged(); find.settingsChanged(); sound.watch(); clipboard.watch()
-  phoneConnectivity.watch()
+  authentication.settingsChanged(); audio.settingsChanged(); screen.settingsChanged(); scrcpy.settingsChanged(); find.settingsChanged(); sound.watch(); clipboard.watch()
+  phoneConnectivity.watch(); callControl.settingsChanged()
   if (desktopMedia.capability().getString("status")!="available") desktopMedia.clear()
   if (!service.connection.ready) return
   service.connection.send(JSONObject().put("type", "capabilities").put("capabilities", capabilities()))
@@ -179,5 +182,5 @@ class FeatureRegistry(val service: CompanionService) {
    runCatching(publish).onFailure { android.util.Log.w("Unity", "A feature could not refresh; connection retained") }
   }
  }
- fun disconnected() { battery.stop(); audio.stop(); screen.stop(); files.abortAll(); find.stop(); media.stop(); desktopMedia.clear(); sound.stop(); sms.stop(); network.stop(); clipboard.disconnected(); phoneConnectivity.stop() }
+ fun disconnected() { battery.stop(); audio.stop(); screen.stop(); scrcpy.stop(); files.abortAll(); find.stop(); media.stop(); desktopMedia.clear(); sound.stop(); sms.stop(); network.stop(); clipboard.disconnected(); phoneConnectivity.stop() }
 }

@@ -61,9 +61,9 @@ internal interface AuthenticationCredential {
  fun reset()
 }
 /** Only public key bytes leave Android Keystore. Every Signature operation requires a new strong biometric. */
-internal class FingerprintCredential(private val service: CompanionService) : AuthenticationCredential {
+internal class FingerprintCredential(private val service: CompanionService, private val computerPin:String?=null) : AuthenticationCredential {
  private val store get()=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
- private val pin get()=service.getSharedPreferences("settings",0).getString("fingerprint","").orEmpty().lowercase().filterNot { it==':' || it.isWhitespace() }
+ private val pin get()=computerPin ?: service.getSharedPreferences("settings",0).getString("fingerprint","").orEmpty().lowercase().filterNot { it==':' || it.isWhitespace() }
  private val alias get()="unity-pam-v1-$pin"
  override fun present() = runCatching { store.containsAlias(alias) }.getOrDefault(false)
  override fun create() {
@@ -108,7 +108,7 @@ class PhoneAuthentication internal constructor(service: CompanionService,
   const val CHANNEL="unity.authentication"
   internal val NOTIFICATION="authentication".hashCode()
  }
- private data class Pending(val id:String,val challenge:AuthenticationChallenge,val origin:Any,val deadline:Long,val reply:(String)->Unit)
+ private data class Pending(val id:String,val challenge:AuthenticationChallenge,val origin:Any,val deadline:Long,val reply:(String)->Unit,val credential:AuthenticationCredential)
  private var pending:Pending?=null
  private var signal:CancellationSignal?=null
  private val main=Handler(Looper.getMainLooper())
@@ -116,30 +116,33 @@ class PhoneAuthentication internal constructor(service: CompanionService,
  private var ended:Pair<String,String>?=null
  internal var lastError=""
   private set
- override fun capability():JSONObject {
+ override fun capability():JSONObject = capability(credential)
+ internal fun capabilityFor(pin:String) = capability(FingerprintCredential(service,pin))
+ private fun capability(signing:AuthenticationCredential):JSONObject {
   if (!enabled()) return status()
   val manager=service.getSystemService(BiometricManager::class.java)
   val available=if (Build.VERSION.SDK_INT>=30) manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) else @Suppress("DEPRECATION") manager.canAuthenticate()
   return if (available!=BiometricManager.BIOMETRIC_SUCCESS) cap(id,"user_action_required","Enroll a strong fingerprint in Android settings")
-   else if (!credential.present()) cap(id,"user_action_required","Create and export your fingerprint credential to the laptop")
+   else if (!signing.present()) cap(id,"user_action_required","Create and export your fingerprint credential to the laptop")
    else cap(id,reason="Fresh fingerprint approval for each laptop authentication; laptop password remains available")
  }
  override fun command(action:String,data:JSONObject):JSONObject = error("Authentication requires its dedicated paired-session protocol")
- internal fun receive(request:String,data:JSONObject?,origin:Any,reply:(String)->Unit) {
+ internal fun receive(request:String,data:JSONObject?,origin:Any,computerPin:String?=null,reply:(String)->Unit) {
   require(Protocol.validId(request))
   main.post {
    try {
     if (data==null) { if (pending?.id==request && pending?.origin===origin) cancel(); return@post }
-    check(enabled() && capability().optString("status")=="available") { "Set up phone fingerprint approval first" }
+    val signing=if (computerPin!=null) FingerprintCredential(service,computerPin) else credential
+    check(enabled() && capability(signing).optString("status")=="available") { "Set up phone fingerprint approval for this computer first" }
     check(pending==null) { "Another authentication request is awaiting approval" }
     val challenge=AuthenticationChallenge(JSONObject(data.toString()))
-    val pin=service.getSharedPreferences("settings",0).getString("fingerprint","").orEmpty().lowercase().filterNot { it==':' || it.isWhitespace() }
+    val pin=computerPin ?: service.getSharedPreferences("settings",0).getString("fingerprint","").orEmpty().lowercase().filterNot { it==':' || it.isWhitespace() }
     require(challenge.json.getString("computer_fingerprint")==pin && challenge.json.getString("device_id")==service.credentials.id) { "Authentication computer or phone does not match" }
     val seconds=challenge.expires-System.currentTimeMillis()/1000
     require(seconds in 1..60) { "Authentication expired; use your laptop password or retry" }
     require(seen.add(challenge.json.getString("nonce"))) { "Repeated authentication challenge" }
     while (seen.size>128) seen.remove(seen.first())
-    val value=Pending(request,challenge,origin,SystemClock.elapsedRealtime()+seconds*1000,reply); pending=value;lastError=""
+    val value=Pending(request,challenge,origin,SystemClock.elapsedRealtime()+seconds*1000,reply,signing); pending=value;lastError=""
     notify(value)
     service.uiChanged()
     main.postDelayed({ if (pending===value) cancel("Fingerprint approval timed out") },seconds*1000)
@@ -165,7 +168,7 @@ class PhoneAuthentication internal constructor(service: CompanionService,
  internal fun authenticate(activity:Activity,request:String) {
   val value=checkNotNull(pending) { "Authentication request is no longer pending" }
   check(value.id==request && enabled() && value.deadline>SystemClock.elapsedRealtime()) { "Authentication request expired or was disabled" }
-  val signature=credential.signature()
+  val signature=value.credential.signature()
   prompt(activity,"Approve ${value.challenge.service}","${value.challenge.username} on ${value.challenge.computer}",signature,
    { unlocked ->
     if (pending!==value || !enabled() || value.deadline<=SystemClock.elapsedRealtime()) { cancel("Authentication expired"); return@prompt }
@@ -176,9 +179,10 @@ class PhoneAuthentication internal constructor(service: CompanionService,
  internal fun enroll(activity:Activity,complete:(JSONObject)->Unit) {
   check(enabled()) { "Enable phone fingerprint approval in Features first" }
   check(pending==null) { "Finish or cancel the current laptop authentication first" }
-  credential.create(); val signature=credential.signature()
+  val signing=if (credential is FingerprintCredential) FingerprintCredential(service,service.getSharedPreferences("settings",0).getString("fingerprint","").orEmpty()) else credential
+  signing.create(); val signature=signing.signature()
   prompt(activity,"Set up laptop fingerprint approval","Confirm with your phone fingerprint",signature,
-   { unlocked -> try { unlocked.update(credential.enrollmentBytes());val signed=unlocked.sign();signal=null;complete(credential.enrollment(signed));service.features.publish() } catch (e:Exception) { lastError=e.message ?: "Credential setup failed";service.uiChanged() } },
+   { unlocked -> try { unlocked.update(signing.enrollmentBytes());val signed=unlocked.sign();signal=null;complete(signing.enrollment(signed));service.features.publish() } catch (e:Exception) { lastError=e.message ?: "Credential setup failed";service.uiChanged() } },
    { reason -> lastError=reason;service.uiChanged() })
  }
  private fun prompt(activity:Activity,title:String,subtitle:String,signature:Signature,success:(Signature)->Unit,failure:(String)->Unit) {

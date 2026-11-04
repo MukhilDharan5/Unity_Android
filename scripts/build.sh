@@ -7,10 +7,10 @@ if [[ -x .tools/gradle-9.6.0/bin/gradle ]]; then
 else
     UNITY_GRADLE=gradle
 fi
-UNITY_ANDROID_VARIANT="${UNITY_ANDROID_VARIANT:-preview}"
+UNITY_ANDROID_VARIANT="${UNITY_ANDROID_VARIANT:-debug}"
 case "$UNITY_ANDROID_VARIANT" in
-    debug|preview) ;;
-    *) printf 'Expected UNITY_ANDROID_VARIANT=preview or debug\n' >&2; exit 1 ;;
+    debug|preview|previewNext) ;;
+    *) printf 'Expected UNITY_ANDROID_VARIANT=debug, preview or previewNext\n' >&2; exit 1 ;;
 esac
 UNITY_GRADLE_VARIANT="${UNITY_ANDROID_VARIANT^}"
 "$UNITY_GRADLE" --no-daemon ":app:assemble$UNITY_GRADLE_VARIANT" ":app:test${UNITY_GRADLE_VARIANT}UnitTest" ":app:lint$UNITY_GRADLE_VARIANT"
@@ -25,7 +25,7 @@ import sys
 
 directory = Path('dist')
 variant = sys.argv[1]
-prefix = 'Unity-Preview' if variant == 'preview' else 'Unity-Companion'
+prefix = {'debug':'Unity', 'preview':'Unity-Preview', 'previewNext':'Unity-Preview-Next'}[variant]
 name = f'{prefix}-debug.apk'
 shutil.copyfile(f'app/build/outputs/apk/{variant}/app-{variant}.apk', directory / name)
 data = (directory / name).read_bytes()
@@ -37,7 +37,7 @@ shutil.copyfile(directory / name, directory / versioned)
 items = [{'file': artifact, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()} for artifact in (name, versioned)]
 (directory / 'manifest.json').write_text(json.dumps({
     'version': version.group(1), 'android': 'debug APK, API 29+', 'variant': variant,
-    'package': 'org.unityconnect.companion' + ('.preview' if variant == 'preview' else ''),
+    'package': 'org.unityconnect.companion' + {'debug':'', 'preview':'.preview', 'previewNext':'.preview.next'}[variant],
     'signing_certificate_sha256': Path(f'signing/{variant}.sha256').read_text().strip(),
     'artifacts': items,
 }, indent=2) + '\n')

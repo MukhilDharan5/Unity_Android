@@ -5,8 +5,10 @@ plugins { id("com.android.application") }
 
 val previewKeystore = file(providers.environmentVariable("UNITY_ANDROID_PREVIEW_KEYSTORE")
  .getOrElse("${System.getProperty("user.home")}/.local/share/unity-build/signing/preview.keystore"))
-val legacyKeystore = file(providers.environmentVariable("UNITY_ANDROID_KEYSTORE")
- .getOrElse("${System.getProperty("user.home")}/.android/debug.keystore"))
+val unityKeystore = file(providers.environmentVariable("UNITY_ANDROID_KEYSTORE")
+ .getOrElse("${System.getProperty("user.home")}/.local/share/unity-build/signing/unity.keystore"))
+val nextKeystore = file(providers.environmentVariable("UNITY_ANDROID_NEXT_KEYSTORE")
+ .getOrElse("${System.getProperty("user.home")}/.local/share/unity-build/signing/preview-next.keystore"))
 android {
  namespace = "org.unityconnect.companion"
  compileSdk = 37
@@ -15,8 +17,8 @@ android {
   applicationId = "org.unityconnect.companion"
   minSdk = 29
   targetSdk = 35
-  versionCode = 37
-  versionName = "0.1.36"
+  versionCode = 45
+  versionName = "0.1.44"
   resValue("string", "app_name", "Unity")
   resValue("string", "peer_name_suffix", "")
   resValue("string", "keyboard_label", "Unity remote keyboard")
@@ -24,13 +26,14 @@ android {
   resValue("string", "admin_label", "Unity phone locking")
  }
  signingConfigs {
-  getByName("debug") { storeFile = legacyKeystore }
+  getByName("debug") { storeFile = unityKeystore }
   create("preview") {
    storeFile = previewKeystore
    storePassword = "android"
    keyAlias = "androiddebugkey"
    keyPassword = "android"
   }
+  create("previewNext") { storeFile = nextKeystore; storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" }
  }
  buildTypes {
   create("preview") {
@@ -44,6 +47,17 @@ android {
    resValue("string", "admin_label", "Unity Preview phone locking")
    matchingFallbacks += "debug"
   }
+  create("previewNext") {
+   initWith(getByName("preview"))
+   applicationIdSuffix = ".preview.next"
+   signingConfig = signingConfigs.getByName("previewNext")
+   resValue("string", "app_name", "Unity Preview Next")
+   resValue("string", "peer_name_suffix", " (Preview Next)")
+   resValue("string", "keyboard_label", "Unity Preview Next remote keyboard")
+   resValue("string", "accessibility_label", "Unity Preview Next remote touch")
+   resValue("string", "admin_label", "Unity Preview Next phone locking")
+   matchingFallbacks += "preview"
+  }
  }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  testOptions {
@@ -52,8 +66,19 @@ android {
  }
 }
 
+val verifyScrcpyServer = tasks.register("verifyUnityScrcpyServer") {
+ doLast {
+  val server = file("src/main/assets/scrcpy/server.jar")
+  check(server.isFile) { "Missing pinned scrcpy 5.0.1 server; see Unity_Linux/docs/scrcpy.md" }
+  val actual = MessageDigest.getInstance("SHA-256").digest(server.readBytes()).joinToString("") { "%02x".format(it) }
+  check(actual == "764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536") { "scrcpy server checksum mismatch" }
+  check(file("src/main/assets/scrcpy/LICENSE").isFile) { "Missing upstream scrcpy license" }
+ }
+}
+tasks.configureEach { if (name == "preBuild") dependsOn(verifyScrcpyServer) }
+
 // Never silently generate a new identity for an APK advertised as an update.
-for ((variant, keystore) in listOf("Debug" to legacyKeystore, "Preview" to previewKeystore)) {
+for ((variant, keystore) in listOf("Debug" to unityKeystore, "Preview" to previewKeystore, "PreviewNext" to nextKeystore)) {
  val verifySigning = tasks.register("verifyUnity${variant}Signing") {
   doLast {
    check(keystore.isFile) { "Missing Unity $variant signing key: $keystore. Restore the persistent key; see docs/build.md." }

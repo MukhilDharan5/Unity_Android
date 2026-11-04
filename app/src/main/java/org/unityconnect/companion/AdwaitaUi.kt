@@ -11,9 +11,6 @@ import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.StateListDrawable
 import android.text.InputType
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.RelativeSizeSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -108,24 +105,6 @@ class AdwaitaUi(private val context: Context) {
   backgroundTintList = null; background = ripple(context.getColor(R.color.unity_button))
   minimumWidth = dp(48); minimumHeight = dp(48); setPadding(dp(12), dp(12), dp(12), dp(12))
   setOnClickListener { action() }
- }
- fun keypad(allowPlus: Boolean = true, pressed: (String) -> Unit) = column().apply {
-  val letters = listOf("", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ", "", "+", "")
-  "123456789*0#".chunked(3).forEachIndexed { row, digits ->
-   val line = LinearLayout(context).apply { isBaselineAligned = false }
-   digits.forEachIndexed { col, digit ->
-    val caption = letters[row * 3 + col].let { if (digit == '0' && !allowPlus) "" else it }
-    line.addView(button("$digit") { pressed(digit.toString()) }.apply {
-     text = SpannableString("$digit\n${caption.ifEmpty { " " }}").apply {
-      setSpan(RelativeSizeSpan(.45f), 2, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-     }
-     textSize = 24f; contentDescription = "Key $digit"; minimumHeight = dp(64)
-     setPadding(dp(4), dp(8), dp(4), dp(8))
-     if (digit == '0' && allowPlus) setOnLongClickListener { pressed("+"); true }
-    }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
-   }
-   addView(line)
-  }
  }
  fun slider(title: String) = SeekBar(context).apply {
   contentDescription = title; minimumHeight = dp(48)

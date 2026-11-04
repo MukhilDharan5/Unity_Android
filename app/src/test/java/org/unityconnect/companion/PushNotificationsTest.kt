@@ -47,34 +47,20 @@ class PushNotificationsTest {
  }
  private fun grant()=shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.READ_SMS,Manifest.permission.SEND_SMS)
  private fun incoming(message:JSONObject)=message.optString("type")=="event" && message.optString("feature")=="sms" && message.optJSONObject("data")?.has("incoming")==true
- @Test fun onlyNewInboxMessagesPushAndReconnectDoesNotReplayHistory() {
-  val controller=Robolectric.buildService(CompanionService::class.java).create();val service=controller.get()
-  val provider=Provider();provider.rows.add(Sms(1,"Old sender","Old message",1))
-  provider.attachInfo(service,ProviderInfo().apply { authority="sms" });ShadowContentResolver.registerProviderInternal("sms",provider)
-  grant();service.getSharedPreferences("settings",Context.MODE_PRIVATE).edit().putBoolean("enable.sms",true).commit()
+ @Test fun standaloneMessagesOwnsSmsAndCompanionNeverFallsBackToProvider() {
+  val controller=Robolectric.buildService(CompanionService::class.java).create(); val service=controller.get()
+  val provider=Provider(); provider.attachInfo(service,ProviderInfo().apply { authority="sms" }); ShadowContentResolver.registerProviderInternal("sms",provider)
+  service.getSharedPreferences("settings",0).edit().putBoolean("enable.sms",true).commit()
   val connection=TestConnection(service)
   try {
-   service.features.sms.watch();shadowOf(Looper.getMainLooper()).idle();connection.await { provider.baselines.get()>0 }
-   Thread.sleep(40);assertFalse(connection.lan.messages.any(::incoming))
-   provider.rows.add(Sms(2,"+15550123","Hello தமிழ்",1000))
-   service.contentResolver.notifyChange(Uri.parse("content://sms/inbox/2"),null);shadowOf(Looper.getMainLooper()).idle()
-   val value=connection.lan.next(::incoming).getJSONObject("data").getJSONObject("incoming")
-   assertEquals("2",value.getString("id"));assertEquals("Hello தமிழ்",value.getString("body"));assertEquals(1000L,value.getLong("timestamp"))
-   // Read changes, outgoing rows and repeated provider signals are not incoming messages.
-   provider.rows.add(Sms(3,"+15550123","Outgoing",1001,2))
-   repeat(2) { service.contentResolver.notifyChange(Uri.parse("content://sms"),null);shadowOf(Looper.getMainLooper()).idle() }
-   Thread.sleep(70);assertFalse(connection.lan.messages.any(::incoming))
-   service.features.sms.stop();shadowOf(Looper.getMainLooper()).idle()
-   provider.rows.add(Sms(4,"Sender","Offline",2000))
-   val count=provider.baselines.get();service.features.sms.watch();shadowOf(Looper.getMainLooper()).idle();connection.await { provider.baselines.get()>count }
-   service.contentResolver.notifyChange(Uri.parse("content://sms"),null);shadowOf(Looper.getMainLooper()).idle()
-   Thread.sleep(70);assertFalse(connection.lan.messages.any(::incoming))
-   provider.rows.add(Sms(5,"Sender","Back online",3000));service.contentResolver.notifyChange(Uri.parse("content://sms"),null);shadowOf(Looper.getMainLooper()).idle()
-   assertEquals("5",connection.lan.next(::incoming).getJSONObject("data").getJSONObject("incoming").getString("id"))
-   service.getSharedPreferences("settings",0).edit().putBoolean("enable.sms",false).commit()
-   provider.rows.add(Sms(6,"Sender","Disabled",4000));service.contentResolver.notifyChange(Uri.parse("content://sms"),null);shadowOf(Looper.getMainLooper()).idle()
-   Thread.sleep(70);assertFalse(connection.lan.messages.any(::incoming))
-  } finally { connection.close();controller.destroy();shadowOf(Looper.getMainLooper()).idle() }
+   service.features.sms.watch(); shadowOf(Looper.getMainLooper()).idle()
+   assertEquals("user_action_required",service.features.sms.capability().getString("status"))
+   provider.rows.add(Sms(1,"+15550123","Private",1000))
+   service.contentResolver.notifyChange(Uri.parse("content://sms"),null); shadowOf(Looper.getMainLooper()).idle()
+   Thread.sleep(40)
+   assertEquals(0,provider.baselines.get()); assertFalse(connection.lan.messages.any(::incoming))
+   assertThrows(IllegalStateException::class.java) { service.features.sms.command("send",JSONObject().put("address","+15550123").put("body","No fallback")) }
+  } finally { connection.close(); controller.destroy(); shadowOf(Looper.getMainLooper()).idle() }
  }
  @Test fun phonePostsAlertButListSnapshotsAndOngoingUpdatesStayQuiet() {
   val controller=Robolectric.buildService(CompanionService::class.java).create();val service=controller.get()
@@ -82,9 +68,9 @@ class PushNotificationsTest {
   val connection=TestConnection(service)
   val listenerController=Robolectric.buildService(PhoneNotifications::class.java).create();val listener=listenerController.get()
   listener.onListenerConnected()
-  fun sbn(id:Int,ongoing:Boolean=false):StatusBarNotification {
+  fun sbn(id:Int,ongoing:Boolean=false,pkg:String="test.chat"):StatusBarNotification {
    val n=Notification.Builder(service,"test").setContentTitle("Alex").setContentText("Message").setSmallIcon(android.R.drawable.ic_dialog_info).setOngoing(ongoing).build()
-   val key=shadowOf(listener).addActiveNotification("test.chat",id,n)
+   val key=shadowOf(listener).addActiveNotification(pkg,id,n)
    return listener.activeNotifications.single { it.key==key }
   }
   fun mirrored(m:JSONObject)=m.optString("type")=="event"&&m.optString("feature")=="notifications"
@@ -95,18 +81,23 @@ class PushNotificationsTest {
    assertFalse(connection.lan.next(::mirrored).getJSONObject("data").getBoolean("alert"))
    listener.onNotificationPosted(sbn(2,true))
    assertFalse(connection.lan.next(::mirrored).getJSONObject("data").getBoolean("alert"))
+   val phone=sbn(4,true,"org.unityconnect.phone");listener.onNotificationPosted(phone)
+   val removed=connection.lan.next(::mirrored).getJSONObject("data")
+   assertTrue(removed.getBoolean("removed"));assertFalse(removed.has("actions"));assertFalse(removed.has("title"))
+   assertThrows(IllegalStateException::class.java) { listener.action(notificationId(phone.key),0,null) }
+   assertThrows(IllegalStateException::class.java) { listener.dismiss(notificationId(phone.key)) }
    service.getSharedPreferences("settings",0).edit().putString("notification_excluded","test.chat").commit()
    listener.onNotificationPosted(sbn(3));Thread.sleep(70);assertFalse(connection.lan.messages.any(::mirrored))
   } finally { listenerController.destroy();connection.close();controller.destroy();shadowOf(Looper.getMainLooper()).idle() }
  }
- @Test fun smsAppCorrelationRequiresAnExactUniqueInboxRow() {
+ @Test fun notificationCorrelationNeverReadsSmsProviderInCompanion() {
   val controller=Robolectric.buildService(CompanionService::class.java).create();val service=controller.get()
   val provider=Provider();provider.attachInfo(service,ProviderInfo().apply { authority="sms" });ShadowContentResolver.registerProviderInternal("sms",provider)
   grant();service.getSharedPreferences("settings",0).edit().putBoolean("enable.sms",true).commit()
   ShadowTelephony.ShadowSms.setDefaultSmsPackage("test.sms")
   try {
    provider.rows.add(Sms(10,"Sender","Match",1000))
-   assertEquals("10",service.features.sms.notificationMessageId("test.sms",1000,"Match"))
+   assertNull(service.features.sms.notificationMessageId("test.sms",1000,"Match")); assertEquals(0,provider.baselines.get())
    assertNull(service.features.sms.notificationMessageId("test.chat",1000,"Match"))
    assertNull(service.features.sms.notificationMessageId("test.sms",1001,"Match"))
    provider.rows.add(Sms(11,"Other sender","Match",1000))

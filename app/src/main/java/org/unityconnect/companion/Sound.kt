@@ -4,6 +4,9 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
+import org.json.JSONArray
+import android.os.SystemClock
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 /** Phone music volume and display-only laptop volume; snapshots never call setters. */
@@ -12,6 +15,20 @@ class SoundFeature(service: CompanionService): Module(service,"sound") {
  private val main=Handler(Looper.getMainLooper())
  private var watching=false
  private var lastWire=""
+ internal var outputAccess: MediaOutputAccess = ShizukuMediaOutput(service)
+ private var outputs=JSONObject().put("available",false).put("routes",JSONArray()).put("selected","").put("error","Allow Unity in Shizuku to choose phone media outputs")
+ private val outputRefresh=AtomicBoolean(false)
+ private var outputGeneration=0L
+ private var outputChecked=0L
+ private fun outputFailure(message: String)=JSONObject().put("available",false).put("supported",android.os.Build.VERSION.SDK_INT>=31).put("routes",JSONArray()).put("selected","").put("error",message.take(256))
+ private fun readOutputs() {
+  if (!watching || SystemClock.elapsedRealtime()-outputChecked<1000 || !outputRefresh.compareAndSet(false,true)) return
+  outputChecked=SystemClock.elapsedRealtime(); val token=outputGeneration
+  Thread({
+   val value=runCatching { outputAccess.snapshot() }.getOrElse { outputFailure(it.message ?: "Phone media outputs unavailable") }
+   main.post { outputRefresh.set(false); if (watching && token==outputGeneration && capability().optString("status")=="available") { outputs=value;publish() } }
+  },"Unity-media-outputs").start()
+ }
  @Volatile private var phone="{}"
  @Volatile private var desktop="{}"
  override fun capability()=if (service.getSharedPreferences("settings",0).getBoolean("enable.media",false)) cap(id) else cap(id,"disabled","Enable Media and sound controls on your phone")
@@ -23,6 +40,7 @@ class SoundFeature(service: CompanionService): Module(service,"sound") {
   val supported=!audio.isVolumeFixed && max>min
   return JSONObject().put("origin","phone").put("available",supported).put("name","Phone media")
    .put("volume",if (max>min) ((current-min)*100.0/(max-min)).roundToInt().coerceIn(0,100) else 0)
+   .put("media_output",JSONObject(outputs.toString())).put("output",outputs.optString("selected"))
    .put("muted",audio.isStreamMute(AudioManager.STREAM_MUSIC)).put("error",if (supported) "" else "Android manages volume on this device")
  }
  private fun publish() {
@@ -31,18 +49,18 @@ class SoundFeature(service: CompanionService): Module(service,"sound") {
   if (phone!=current) { phone=current;service.uiChanged() }
   if (service.connection.ready && current!=lastWire && runCatching { service.event(id,JSONObject(current));true }.getOrDefault(false)) lastWire=current
  }
- private val tick=object: Runnable { override fun run() { if (watching) { runCatching { publish() }; main.postDelayed(this,1000) } } }
+ private val tick=object: Runnable { override fun run() { if (watching) { runCatching { publish(); readOutputs() }; main.postDelayed(this,1000) } } }
  fun watch() { main.post {
-  main.removeCallbacks(tick);watching=capability().optString("status")=="available";lastWire=""
-  if (watching) { runCatching { publish() };main.postDelayed(tick,1000) } else clear()
+  outputGeneration++; main.removeCallbacks(tick);watching=capability().optString("status")=="available";lastWire=""
+  if (watching) { runCatching { publish(); readOutputs() };main.postDelayed(tick,1000) } else clear()
  } }
  fun stop() {
   // Clear before a new transport can deliver its initial laptop snapshot.
   // A delayed old-connection stop must not erase that newer state.
-  clear()
+  outputGeneration++; clear()
   main.post { watching=false;main.removeCallbacks(tick);lastWire="" }
  }
- private fun clear() { phone="{}";desktop="{}";service.uiChanged() }
+ private fun clear() { outputs=outputFailure("Connect and allow Unity in Shizuku for phone media outputs"); phone="{}";desktop="{}";service.uiChanged() }
  fun clearDesktop() { desktop="{}";service.uiChanged() }
  fun receive(data: JSONObject) {
   if (data.optString("origin")!="desktop" || capability().optString("status")!="available") return
@@ -52,7 +70,19 @@ class SoundFeature(service: CompanionService): Module(service,"sound") {
   if (data.getBoolean("available")) require(Protocol.validId(data.getString("output")))
   val value=data.toString();if (desktop!=value) { desktop=value;service.uiChanged() }
  }
- override fun command(action: String,data: JSONObject): JSONObject=onMain {
+ override fun command(action: String,data: JSONObject): JSONObject {
+  if (action in listOf("outputs","media_output")) {
+   check(capability().optString("status")=="available") { "Enable Media and sound controls" }
+   require(data.getString("source")=="phone") { "This selects the phone's media output" }
+   val value=if(action=="outputs") outputAccess.snapshot() else {
+    check(audio.mode==AudioManager.MODE_NORMAL) { "End the call before changing phone media output" }
+    outputAccess.select(data.getString("output"))
+   }
+   return onMain { outputs=value;publish();JSONObject().put("state","confirmed").put("media_output",JSONObject(value.toString())) }
+  }
+  return volumeCommand(action,data)
+ }
+ private fun volumeCommand(action: String,data: JSONObject): JSONObject=onMain {
   check(capability().optString("status")=="available") { "Enable Media and sound controls" }
   require(data.getString("source")=="phone") { "Laptop volume cannot be forwarded through phone commands" }
   if (action=="refresh") { publish();return@onMain JSONObject().put("state","refreshed") }

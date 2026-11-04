@@ -12,6 +12,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 class Credentials(context: Context) {
+ private val computers = Computers(context)
  private val prefs = context.getSharedPreferences("identity", Context.MODE_PRIVATE)
  val id: String @Synchronized get() = prefs.getString("id", null) ?: UUID.randomUUID().toString().replace("-", "").also { prefs.edit().putString("id", it).commit() }
  private fun key(): SecretKey {
@@ -22,19 +23,20 @@ class Credentials(context: Context) {
    .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
   return generator.generateKey()
  }
- @Synchronized fun readSecret(): String? {
-  val encoded = prefs.getString("credential", null) ?: return null
+ @Synchronized fun readSecret(fingerprint: String = computers.selected()): String? {
+  val encoded = prefs.getString("credential.$fingerprint", null) ?: return null
   val data = Base64.decode(encoded, Base64.NO_WRAP)
   require(data.size > 12)
   val cipher = Cipher.getInstance("AES/GCM/NoPadding")
   cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data.copyOfRange(0, 12)))
   return String(cipher.doFinal(data.copyOfRange(12, data.size)), Charsets.UTF_8)
  }
- @Synchronized fun storeSecret(value: String) {
+ @Synchronized fun storeSecret(value: String, fingerprint: String = computers.selected()) {
+  require(fingerprint.matches(Regex("[0-9a-f]{64}")))
   require(Protocol.unhex(value).size == 32)
   val cipher = Cipher.getInstance("AES/GCM/NoPadding"); cipher.init(Cipher.ENCRYPT_MODE, key())
   val bytes = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-  check(prefs.edit().putString("credential", Base64.encodeToString(bytes, Base64.NO_WRAP)).commit())
+  check(prefs.edit().putString("credential.$fingerprint", Base64.encodeToString(bytes, Base64.NO_WRAP)).commit())
  }
- @Synchronized fun clear() { prefs.edit().remove("credential").commit() }
+ @Synchronized fun clear() { prefs.edit().remove("credential.${computers.selected()}").commit() }
 }

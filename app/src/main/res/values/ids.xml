@@ -1,7 +1,5 @@
 <resources>
- <item type="id" name="phone_number"/>
- <item type="id" name="phone_delete"/>
- <item type="id" name="phone_call"/>
+ <item type="id" name="computer_name"/>
  <item type="id" name="authentication_request"/>
  <item type="id" name="authentication_approve"/>
  <item type="id" name="authentication_decline"/>
@@ -72,4 +70,5 @@
  <item name="feature_phone_connectivity" type="id" />
  <item name="phone_bluetooth_permission" type="id" />
  <item name="phone_bluetooth_devices" type="id" />
+ <item type="id" name="phone_media_output"/>
 </resources>

@@ -43,6 +43,10 @@ class PhoneNotifications : NotificationListenerService() {
  fun publishAll() { if (enabled()) runCatching { activeNotifications?.take(200)?.forEach { publish(it, false) } } }
  private fun publish(sbn: StatusBarNotification, alert: Boolean) {
   if (!enabled() || sbn.packageName == packageName) return
+  if (sbn.packageName == "org.unityconnect.phone" || (sbn.packageName == "org.unityconnect.messages" && CompanionService.instance?.features?.sms?.capability()?.optString("status") == "available")) {
+   events.execute { runCatching { CompanionService.instance?.event("notifications", JSONObject().put("id", notificationId(sbn.key)).put("removed",true),true) } }
+   return
+  }
   val excluded = getSharedPreferences("settings", 0).getString("notification_excluded", "")!!.split(',').map { it.trim() }
   if (sbn.packageName in excluded) return
   val n = sbn.notification
@@ -65,6 +69,7 @@ class PhoneNotifications : NotificationListenerService() {
  }
  fun action(key: String, index: Int, reply: String?) {
   val n = activeNotifications?.firstOrNull { notificationId(it.key) == key } ?: error("Notification no longer exists")
+  check(n.packageName != "org.unityconnect.phone") { "Use the Unity Phone call window" }
   val action = n.notification.actions?.getOrNull(index) ?: error("Action no longer exists")
   val intent = Intent()
   if (reply != null) {
@@ -77,6 +82,7 @@ class PhoneNotifications : NotificationListenerService() {
  }
  fun dismiss(key: String) {
   val notification = activeNotifications?.firstOrNull { notificationId(it.key) == key } ?: error("Notification no longer exists")
+  check(notification.packageName != "org.unityconnect.phone") { "Use Unity Phone to manage call notifications" }
   cancelNotification(notification.key)
  }
 }

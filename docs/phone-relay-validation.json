@@ -1,0 +1,15 @@
+{
+  "version": "0.1.44",
+  "package": "org.unityconnect.companion",
+  "tests": 170,
+  "lintErrors": 0,
+  "phoneVersionRequiredForFullMirror": "1.1.1",
+  "callingOwner": "Unity Phone Android",
+  "unityRole": "authenticated transport only; no call UI or mirrored Phone notification actions",
+  "linuxFrontend": "Unity Phone for Linux",
+  "signer": "cea4fb2b54c411ddacdd609b57ccb33207796fa5e104dce62628334d38bb7b57",
+  "physicalAndroidInstallation": "installed in place and APK hash verified",
+  "lintWarnings": 17,
+  "mediaOutputHardware": "query and explicit confirmation of current output passed via Unity/Shizuku",
+  "liveCallAudioHardware": "not retested; automated manual-choice routing regressions passed"
+}

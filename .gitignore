@@ -1,0 +1,15 @@
+/.tools/
+/.gradle/
+/.kotlin/
+/local.properties
+**/build/
+/dist/
+.idea/
+*.iml
+*.keystore
+*.jks
+*.p12
+*.pfx
+!app/src/test/resources/bluetooth-test.p12
+__pycache__/
+*.pyc

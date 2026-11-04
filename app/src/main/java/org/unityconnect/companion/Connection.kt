@@ -17,43 +17,58 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 
 class Connection internal constructor(private val service: CompanionService,
- private val readSecret: () -> String? = { service.credentials.readSecret() },
- private val storeSecret: (String) -> Unit = { service.credentials.storeSecret(it) },
+ private val readSecret: (() -> String?)? = null,
+ private val storeSecret: ((String) -> Unit)? = null,
  private val openControl: (TlsEndpoint, (Closeable) -> Unit) -> SecureChannel = { endpoint, opening -> endpoint.open(StreamKind.CONTROL, 100000, opening) }) {
- private val scheduler = ScheduledThreadPoolExecutor(2).apply { removeOnCancelPolicy = true }
+ private val scheduler = ScheduledThreadPoolExecutor(16).apply { removeOnCancelPolicy = true }
  private val routes = ConnectionRoutes<Channel>()
- private val networkPaths = NetworkPaths()
- @Volatile private var openingLanEndpoint: TlsEndpoint? = null
- @Volatile private var lanRouteRevision = 0L
+ private data class Link(val computer: Computer, val kind: LinkKind)
+ private val networkPaths = ConcurrentHashMap<String, NetworkPaths>()
+ private val openingLanEndpoints = ConcurrentHashMap<Link, TlsEndpoint>()
+ private val lanRouteRevisions = ConcurrentHashMap<Link, Long>()
+ private fun activePin() = Computers(service).selected()
+ private fun selected(feature: String) = routes.select(feature, activePin())
+ val connectedComputers: Set<String> get() = routes.values().map { it.link.computer.fingerprint }.toSet()
+ fun computerConnected(pin: String) = pin in connectedComputers
+ val selectedReady get() = computerConnected(activePin())
  @Volatile var lanError = ""
   private set
- val lanEndpointLabel: String? get() = routes.values().firstOrNull { it.kind==LinkKind.LAN }?.endpoint?.let { "${it.host}:${it.port}" }
- internal val connectedBluetoothAddress: String? get() = routes.values().firstOrNull { it.kind == LinkKind.BLUETOOTH }?.endpoint?.bluetoothAddress
+ val lanEndpointLabel: String? get() = routes.values().firstOrNull { it.kind==LinkKind.LAN && it.link.computer.fingerprint==activePin() }?.endpoint?.let { "${it.host}:${it.port}" }
+ internal val connectedBluetoothAddress: String? get() = routes.values().firstOrNull { it.kind == LinkKind.BLUETOOTH && it.link.computer.fingerprint==activePin() }?.endpoint?.bluetoothAddress
  private val lifecycle = Any()
- private val pairing = ReentrantLock()
- private val opening = ConcurrentHashMap<LinkKind, Closeable>()
+ private val pairingLocks = ConcurrentHashMap<String, ReentrantLock>()
+ private val opening = ConcurrentHashMap<Link, Closeable>()
  private val commands = ConcurrentHashMap<String, Channel>()
  private data class MediaCommand(val fingerprint: String,var response: JSONObject?=null)
  private val mediaCommands=linkedMapOf<String,MediaCommand>()
  private val streams = ConcurrentHashMap<String, Channel>()
+ private val desktopMedia = ConcurrentHashMap<String, JSONObject>()
+ private val desktopSound = ConcurrentHashMap<String, JSONObject>()
+ fun selectionChanged() {
+  service.features.desktopMedia.clear(); service.features.sound.clearDesktop()
+  desktopMedia[activePin()]?.let { service.features.desktopMedia.receive(it) }
+  desktopSound[activePin()]?.let { service.features.sound.receive(it) }
+  if (ready) connectedStatus()
+ }
  private data class Pending(val channel: Channel, val callback: (Boolean, String) -> Unit, val feature: String)
  private val replies = ConcurrentHashMap<String, Pending>()
  private val main = Handler(Looper.getMainLooper())
  @Volatile private var stopped = false
  private var started = false
- private val running = mutableSetOf<LinkKind>()
- private val scheduled = mutableMapOf<LinkKind, ScheduledFuture<*>>()
- private val revisions = mutableMapOf<LinkKind, Long>()
- private val retryImmediately = mutableSetOf<LinkKind>()
+ private val running = mutableSetOf<Link>()
+ private val scheduled = mutableMapOf<Link, ScheduledFuture<*>>()
+ private val revisions = mutableMapOf<Link, Long>()
+ private val retryImmediately = mutableSetOf<Link>()
  @Volatile var ready = false
- private val configured = linkedSetOf<LinkKind>()
- val transportLabel get() = when (routes.kinds()) {
+ private val configured = linkedSetOf<Link>()
+ val transportLabel get() = when (routes.kinds(activePin())) {
   setOf(LinkKind.BLUETOOTH, LinkKind.LAN) -> "Bluetooth + Wi-Fi / LAN"
   setOf(LinkKind.BLUETOOTH) -> "Bluetooth"
   else -> "Wi-Fi / LAN"
  }
 
- private inner class Channel(val kind: LinkKind, val endpoint: TlsEndpoint, val tls: SecureChannel) {
+ private inner class Channel(val link: Link, val endpoint: TlsEndpoint, val tls: SecureChannel) {
+  val kind get() = link.kind
   val outgoing = ArrayBlockingQueue<JSONObject>(32)
   @Volatile var capabilities = JSONArray()
   @Volatile var open = true
@@ -67,7 +82,7 @@ class Connection internal constructor(private val service: CompanionService,
  }
 
  internal fun streamEndpoint(requestId: String, feature: String): TlsEndpoint {
-  require(feature == "audio" || feature == "screen")
+  require(feature in listOf("audio", "screen", "scrcpy"))
   val channel = commands[requestId] ?: error("The connection for this stream disconnected")
   streams[feature] = channel
   if (!channel.open || !routes.contains(channel)) {
@@ -77,23 +92,23 @@ class Connection internal constructor(private val service: CompanionService,
  }
  /** Hold this exact channel until end/abort. A reconnect must never continue a partial file. */
  internal fun fileSender(requestId: String? = null): (JSONObject) -> Unit {
-  val channel = if (requestId == null) routes.select("files") ?: error("Connect first")
+  val channel = if (requestId == null) selected("files") ?: error("Connect first")
    else commands[requestId] ?: error("The original gallery connection disconnected")
   return { data -> check(channel.send(JSONObject().put("type", "event").put("feature", "files").put("data", data), true)) {
    "File connection lost or send queue full; retry the transfer"
   } }
  }
- fun desktopAvailable(feature: String): Boolean = routes.values().any { channel ->
+ fun desktopAvailable(feature: String): Boolean = routes.values().filter { it.link.computer.fingerprint==activePin() }.any { channel ->
   (0 until channel.capabilities.length()).any { channel.capabilities.optJSONObject(it)?.let { c ->
    c.optString("id") == feature && c.optString("status") == "available"
   } == true }
  }
- internal fun artworkRoute(): Any? = routes.select("files")
+ internal fun artworkRoute(): Any? = selected("files")
  fun request(feature: String, action: String, data: JSONObject = JSONObject(), reply: (Boolean, String) -> Unit) {
   check(ready) { "Connect first" }
   check(desktopAvailable(feature)) { "Enable this feature on your computer and update both apps" }
-  require(feature in listOf("lock", "screen", "desktop_media", "sound", "audio"))
-  val channel = routes.select(feature) ?: error("Connect first")
+  require(feature in listOf("lock", "screen", "scrcpy", "desktop_media", "sound", "audio"))
+  val channel = selected(feature) ?: error("Connect first")
   val id = UUID.randomUUID().toString().replace("-", "")
   synchronized(replies) { check(replies.size < 8) { "Too many pending requests" }; replies[id] = Pending(channel, reply, feature) }
   if (!channel.send(JSONObject().put("type", "request").put("id", id).put("feature", feature).put("action", action).put("data", data))) {
@@ -110,53 +125,63 @@ class Connection internal constructor(private val service: CompanionService,
  }
  fun start() {
   synchronized(lifecycle) {
-  if (started || stopped) return
+  if (stopped) return
   started = true
-  val prefs = service.getSharedPreferences("settings", 0)
-  val mode = prefs.getString("transport", "both")
-  if (mode != "bluetooth" && prefs.getString("host", "").orEmpty().isNotBlank()) configured.add(LinkKind.LAN)
-  if (mode != "lan" && prefs.getString("bluetooth_address", "").orEmpty().isNotBlank()) configured.add(LinkKind.BLUETOOTH)
-  if (mode=="both" && LinkKind.BLUETOOTH in configured) configured.add(LinkKind.LAN)
+  val wanted = linkedSetOf<Link>()
+  Computers(service).all().forEach { computer ->
+   val mode = computer.transport
+   if (mode != "bluetooth" && (computer.host.isNotBlank() || mode=="both" && computer.bluetooth.isNotBlank())) wanted.add(Link(computer, LinkKind.LAN))
+   if (mode != "lan" && computer.bluetooth.isNotBlank()) wanted.add(Link(computer, LinkKind.BLUETOOTH))
+  }
+  (configured - wanted).forEach { link ->
+   configured.remove(link); scheduled.remove(link)?.cancel(false); revisions.remove(link)
+   runCatching { opening.remove(link)?.close() }
+   routes.values().filter { it.link==link }.forEach { routes.remove(it.kind,it); it.close() }
+  }
+  val added = wanted - configured; configured.addAll(wanted)
   if (configured.isEmpty()) { service.status("Add your computer in Settings", ConnectionPhase.RECONNECTING); return }
-  configured.forEach { kind -> schedule(kind, 0, 0) }
+  added.forEach { link -> schedule(link, 0, 0) }
+  (configured - added).forEach { retryLink(it) }
+  ready=routes.values().isNotEmpty(); if (ready) connectedStatus()
   }
  }
- private fun schedule(kind: LinkKind, attempt: Int, delay: Long) {
+ private fun schedule(link: Link, attempt: Int, delay: Long) {
   // Called under lifecycle; at most one scheduled/running connector per radio.
-  if (stopped || scheduler.isShutdown) return
-  scheduled.remove(kind)?.cancel(false)
-  val revision = (revisions[kind] ?: 0L) + 1
-  revisions[kind] = revision
-  scheduled[kind] = scheduler.schedule({
+  if (stopped || scheduler.isShutdown || link !in configured) return
+  scheduled.remove(link)?.cancel(false)
+  val revision = (revisions[link] ?: 0L) + 1
+  revisions[link] = revision
+  scheduled[link] = scheduler.schedule({
    val shouldConnect = synchronized(lifecycle) {
-    if (revisions[kind] != revision) false else {
-     scheduled.remove(kind)
-     !stopped && running.add(kind)
+    if (revisions[link] != revision) false else {
+     scheduled.remove(link)
+     !stopped && running.add(link)
     }
    }
-   if (shouldConnect) connect(kind, attempt)
+   if (shouldConnect) connect(link, attempt)
   }, delay, TimeUnit.MILLISECONDS)
  }
  internal fun retry(kind: LinkKind, invalidate: Boolean = false) {
+  synchronized(lifecycle) { configured.filter { it.kind==kind }.forEach { retryLink(it, invalidate) } }
+ }
+ private fun retryLink(link: Link, invalidate: Boolean = false) {
   synchronized(lifecycle) {
-   if (stopped || kind !in configured) return
-   if (!invalidate && routes.kinds().contains(kind)) return
-   if (invalidate && kind==LinkKind.LAN) lanRouteRevision++
-   if (kind in running) {
-    retryImmediately.add(kind)
-    if (invalidate) {
-     routes.values().firstOrNull { it.kind == kind }?.close()
-     runCatching { opening[kind]?.close() }
-    }
-   } else schedule(kind, 0, 0)
+   if (stopped || link !in configured) return
+   if (!invalidate && routes.values().any { it.link==link }) return
+   if (invalidate && link.kind==LinkKind.LAN) lanRouteRevisions.merge(link,1L,Long::plus)
+   if (link in running) {
+    retryImmediately.add(link)
+    if (invalidate) { routes.values().firstOrNull { it.link==link }?.close(); runCatching { opening[link]?.close() } }
+   } else schedule(link,0,0)
   }
  }
  internal fun networkChanged(network: android.net.Network? = null, lost: Boolean = false) {
-  val live=routes.values().firstOrNull { it.kind==LinkKind.LAN }
-  val endpoint=live?.endpoint ?: openingLanEndpoint
-  val route=endpoint?.let { LanNetwork.route(service,it.host) }
-  val changed=endpoint!=null && (route?.network!=endpoint.network || route?.localAddress!=endpoint.localAddress)
-  retry(LinkKind.LAN, invalidate=changed || lost && (endpoint==null || endpoint.network==network))
+  synchronized(lifecycle) { configured.filter { it.kind==LinkKind.LAN } }.forEach { link ->
+   val endpoint=routes.values().firstOrNull { it.link==link }?.endpoint ?: openingLanEndpoints[link]
+   val route=endpoint?.let { LanNetwork.route(service,it.host) }
+   val changed=endpoint!=null && (route?.network!=endpoint.network || route?.localAddress!=endpoint.localAddress)
+   retryLink(link,changed || lost && (endpoint==null || endpoint.network==network))
+  }
  }
  fun stop() {
   synchronized(lifecycle) {
@@ -172,7 +197,7 @@ class Connection internal constructor(private val service: CompanionService,
   if (stopped) return false
   if (message.optString("type") == "capabilities") {
    val channels = routes.values()
-   return channels.isNotEmpty() && channels.map { it.send(message, blocking) }.all { it }
+   return channels.isNotEmpty() && channels.map { it.send(JSONObject().put("type","capabilities").put("capabilities",service.features.capabilities(it.link.computer.fingerprint)), blocking) }.all { it }
   }
   if (message.optString("type") == "result") {
    // Reply on the command's original link, even if the preferred link changed.
@@ -181,7 +206,13 @@ class Connection internal constructor(private val service: CompanionService,
    val channel = commands.remove(id) ?: return false
    return channel.send(message, blocking)
   }
-  return routes.select(if (message.optJSONObject("data")?.optString("kind")=="artwork") "files" else message.optString("feature"))?.send(message, blocking) ?: false
+  val feature=message.optString("feature")
+  // Shared phone snapshots reach each computer once, over that computer's preferred link.
+  if (message.optString("type")=="event" && feature !in listOf("urls","files") && message.optJSONObject("data")?.optString("kind")!="artwork") {
+   val channels=connectedComputers.mapNotNull { routes.select(feature,it) }
+   return channels.isNotEmpty() && channels.map { it.send(message,blocking) }.all { it }
+  }
+  return selected(if (message.optJSONObject("data")?.optString("kind")=="artwork") "files" else feature)?.send(message,blocking) ?: false
  }
  internal fun streamFailureReporter(id: String): (String) -> Unit {
   // Keep the command's original link after its initial success reply retires
@@ -194,14 +225,15 @@ class Connection internal constructor(private val service: CompanionService,
   }
  }
  private fun connectedStatus() {
-  val waiting = configured - routes.kinds()
-  val suffix = if (waiting.isEmpty()) "" else " Reconnecting ${if (LinkKind.BLUETOOTH in waiting) "Bluetooth" else "Wi-Fi / LAN"}…"
-  val hint = if (LinkKind.LAN in waiting && lanError.isNotBlank()) " Wi-Fi: $lanError" else ""
-  service.status("Connected over $transportLabel.$suffix$hint", ConnectionPhase.CONNECTED)
+  service.status("${connectedComputers.size} computer(s) connected. Selected: ${Computers(service).all().firstOrNull { it.fingerprint==activePin() }?.name.orEmpty()} · $transportLabel", ConnectionPhase.CONNECTED)
  }
- private fun connect(kind: LinkKind, attempt: Int) {
+ private fun connect(link: Link, attempt: Int) {
   if (stopped) return
-  val routeRevision=lanRouteRevision
+  val kind=link.kind; val computer=link.computer; val pin=computer.fingerprint
+  val networkPaths=this.networkPaths.getOrPut(pin) { NetworkPaths() }
+  val pairing=pairingLocks.getOrPut(pin) { ReentrantLock() }
+  val routeRevision=lanRouteRevisions[link] ?: 0L
+  fun secret() = if (readSecret!=null) readSecret.invoke() else service.credentials.readSecret(pin)
   var channel: Channel? = null
   var pairingHeld = false
   var nextAttempt = attempt + 1
@@ -209,17 +241,16 @@ class Connection internal constructor(private val service: CompanionService,
   var waitingForPair = false
   try {
    // Only one first-time pairing prompt/secret exchange, then authenticate both links.
-   if (readSecret() == null) {
+   if (secret() == null) {
     pairingHeld = pairing.tryLock()
     if (!pairingHeld) { waitingForPair = true; nextAttempt = 0; return }
    }
-   val prefs = service.getSharedPreferences("settings", 0)
-   val fingerprint = prefs.getString("fingerprint", "").orEmpty().lowercase().replace(":", "").replace(" ", "")
+   val fingerprint = pin
    require(fingerprint.length == 64 && Protocol.unhex(fingerprint).size == 32) { "Enter the verified computer fingerprint" }
    val context = PinnedTls.context(fingerprint)
-   val candidates = if (kind==LinkKind.BLUETOOTH) listOf(TlsEndpoint("",prefs.getInt("port",17161),context,
-    prefs.getString("bluetooth_address","").orEmpty(),service))
-   else LanNetwork.endpoints(service,networkPaths.candidates(prefs.getString("host","").orEmpty(),prefs.getInt("port",17161))).map { (address,route) ->
+   val candidates = if (kind==LinkKind.BLUETOOTH) listOf(TlsEndpoint("",computer.port,context,
+    computer.bluetooth,service))
+   else LanNetwork.endpoints(service,networkPaths.candidates(computer.host,computer.port)).map { (address,route) ->
     TlsEndpoint(address.host,address.port,context,android=service,network=route.network,connectTimeoutMs=2500,localAddress=route.localAddress)
    }
    check(candidates.isNotEmpty()) { "Waiting for this computer’s encrypted Wi-Fi addresses over Bluetooth" }
@@ -228,39 +259,39 @@ class Connection internal constructor(private val service: CompanionService,
    var lastFailure: Exception? = null
    for (candidate in candidates) {
     check(!stopped) { "Connection cancelled" }
-    check(kind!=LinkKind.LAN || routeRevision==lanRouteRevision) { "Wi-Fi/hotspot route changed" }
-    if (kind==LinkKind.LAN) openingLanEndpoint=candidate
+    check(kind!=LinkKind.LAN || routeRevision==(lanRouteRevisions[link] ?: 0L)) { "Wi-Fi/hotspot route changed" }
+    if (kind==LinkKind.LAN) openingLanEndpoints[link]=candidate
     try {
-     connection=openControl(candidate) { socket -> opening[kind]=socket; if (stopped) { socket.close(); error("Connection cancelled") } }
-     check(kind!=LinkKind.LAN || routeRevision==lanRouteRevision) { "Wi-Fi/hotspot route changed" }
+     connection=openControl(candidate) { socket -> opening[link]=socket; if (stopped) { socket.close(); error("Connection cancelled") } }
+     check(kind!=LinkKind.LAN || routeRevision==(lanRouteRevisions[link] ?: 0L)) { "Wi-Fi/hotspot route changed" }
      selected=candidate; break
-    } catch (error: Exception) { lastFailure=error; runCatching { opening.remove(kind)?.close() } }
+    } catch (error: Exception) { lastFailure=error; runCatching { opening.remove(link)?.close() } }
    }
    val destination=selected ?: throw (lastFailure ?: IllegalStateException("Computer connection unavailable"))
    val tls=checkNotNull(connection)
-   opening[kind] = tls
+   opening[link] = tls
    val input = DataInputStream(tls.inputStream); val output = DataOutputStream(tls.outputStream)
    Protocol.write(output, JSONObject().put("type", "hello").put("version", 1).put("device_id", service.credentials.id)
-    .put("network_info",true).put("name", ((Build.MODEL ?: "Android") + service.getString(R.string.peer_name_suffix)).take(128)).put("capabilities", service.features.capabilities()))
+    .put("network_info",true).put("name", ((Build.MODEL ?: "Android") + service.getString(R.string.peer_name_suffix)).take(128)).put("capabilities", service.features.capabilities(pin)))
    var response = Protocol.read(input)
    if (response.getString("type") == "pair_pending") {
-    service.status("Approve this phone in Unity on your computer.", ConnectionPhase.PAIRING)
+    service.status("Approve this phone in Unity on ${computer.name}.", ConnectionPhase.PAIRING)
     response = Protocol.read(input)
     require(response.getString("type") == "pair_result")
-    storeSecret(response.getString("secret"))
+    if (storeSecret!=null) storeSecret.invoke(response.getString("secret")) else service.credentials.storeSecret(response.getString("secret"),pin)
     failure = "Paired. Establishing both trusted connections…"; nextAttempt = 0
     return
    }
    require(response.getString("type") == "challenge")
-   val secret = readSecret() ?: error("Remove this phone on desktop and pair again")
+   val secret = secret() ?: error("Remove this phone on desktop and pair again")
    val nonce = response.getString("nonce"); require(nonce.length == 64)
    Protocol.write(output, JSONObject().put("type", "proof").put("mac", Protocol.proof(secret, service.credentials.id, nonce)))
    require(Protocol.read(input).getString("type") == "ready")
    if (pairingHeld) { pairing.unlock(); pairingHeld = false }
-   val live = Channel(kind, destination, tls); channel = live
+   val live = Channel(link, destination, tls); channel = live
    synchronized(lifecycle) {
     check(!stopped) { "Connection cancelled" }
-    routes.put(kind, live); ready = true; nextAttempt = 0
+    routes.put(kind, live, pin); ready = true; nextAttempt = 0
     if (kind==LinkKind.LAN) lanError=""
     live.writer = Thread({
      try { while (live.open && !stopped) Protocol.write(output, live.outgoing.take()) }
@@ -273,7 +304,7 @@ class Connection internal constructor(private val service: CompanionService,
     when (message.getString("type")) {
      "auth_request" -> {
       val authId=message.getString("id")
-      service.features.authentication.receive(authId, if (message.isNull("challenge")) null else message.getJSONObject("challenge"), live) { signed ->
+      service.features.authentication.receive(authId, if (message.isNull("challenge")) null else message.getJSONObject("challenge"), live, pin) { signed ->
        live.send(JSONObject().put("type","auth_response").put("id",authId).put("signature",signed))
       }
      }
@@ -281,13 +312,16 @@ class Connection internal constructor(private val service: CompanionService,
      "pong" -> Unit
      "command" -> {
       val id = message.getString("id"); require(Protocol.validId(id))
-      if (message.optString("feature") in listOf("media","sound","samsung_routines")) {
-       val fingerprint=message.getString("feature")+":"+message.getString("action")+":"+message.getJSONObject("data").toString()
+      if (message.optString("feature") in listOf("media","sound","samsung_routines","call_control")) {
+       val fingerprint=pin+":"+message.getString("feature")+":"+message.getString("action")+":"+message.getJSONObject("data").toString()
        val duplicate=synchronized(mediaCommands) {
         val old=mediaCommands[id]
         if (old!=null) {
          require(old.fingerprint==fingerprint) { "Command replay changed contents" }
-         old.response?.let { live.send(it) }; true
+         if (message.optString("feature")=="call_control" && service.features.callControl.capability().optString("status")!="available") {
+          live.send(JSONObject().put("type","result").put("id",id).put("ok",false).put("data",JSONObject()).put("error","Unity Phone sharing is unavailable or disabled"))
+         } else old.response?.let { live.send(it) }
+         true
         } else {
          while (mediaCommands.size>=256) { val completed=mediaCommands.entries.firstOrNull { it.value.response!=null } ?: error("Command history full"); mediaCommands.remove(completed.key) }
          mediaCommands[id]=MediaCommand(fingerprint); false
@@ -299,6 +333,10 @@ class Connection internal constructor(private val service: CompanionService,
       val previous = commands.putIfAbsent(id, live)
       require(previous == null || previous === live) { "Command changed transport" }
       val feature = message.optString("feature")
+      val owner=streams[feature]
+      if (feature in listOf("screen","audio","scrcpy") && message.optString("action")!="start" && owner!=null) {
+       if (owner.link.computer.fingerprint!=pin) { service.result(id,false,error="This stream belongs to another computer"); continue }
+      }
       service.dispatch(message)
       if (feature == "files" && message.optString("action") == "abort") commands.remove(id, live)
      }
@@ -315,19 +353,28 @@ class Connection internal constructor(private val service: CompanionService,
        // Only the authenticated, certificate-pinned computer can supply addresses.
        if (service.getSharedPreferences("settings",0).getBoolean("enable.connectivity",true) &&
         networkPaths.receive(message.getJSONObject("data"))) {
-        val lan=routes.values().firstOrNull { it.kind==LinkKind.LAN }
-        if(lan==null || !networkPaths.advertises(lan.endpoint.host,lan.endpoint.port)) retry(LinkKind.LAN,invalidate=true)
+        val lan=routes.values().firstOrNull { it.link==Link(computer,LinkKind.LAN) }
+        if(lan==null || !networkPaths.advertises(lan.endpoint.host,lan.endpoint.port)) retryLink(Link(computer,LinkKind.LAN),invalidate=true)
        }
       }
       // Only laptop-native metadata is accepted. Receiving it is never an action.
-      if (message.optString("feature")=="desktop_media") service.features.desktopMedia.receive(message.getJSONObject("data"))
-      if (message.optString("feature")=="sound") service.features.sound.receive(message.getJSONObject("data"))
+      if (message.optString("feature")=="desktop_media") {
+       val data=message.getJSONObject("data")
+       if (data.optString("kind")!="artwork") desktopMedia[pin]=data
+       if (pin==activePin()) service.features.desktopMedia.receive(data)
+      }
+      if (message.optString("feature")=="sound") {
+       desktopSound[pin]=message.getJSONObject("data")
+       if (pin==activePin()) service.features.sound.receive(message.getJSONObject("data"))
+      }
      }
      "result" -> {
       val id = message.getString("id"); require(Protocol.validId(id))
       val pending = replies[id]
       if (pending != null && pending.channel === live && replies.remove(id, pending)) {
-       if (pending.feature=="sound" && message.optBoolean("ok")) message.optJSONObject("data")?.optJSONObject("sound")?.let { service.features.sound.receive(it) }
+       if (pending.feature=="sound" && message.optBoolean("ok")) message.optJSONObject("data")?.optJSONObject("sound")?.let {
+        desktopSound[pin]=it; if (pin==activePin()) service.features.sound.receive(it)
+       }
        main.post { pending.callback(message.getBoolean("ok"), message.optString("error").take(512)) }
       }
      }
@@ -336,12 +383,12 @@ class Connection internal constructor(private val service: CompanionService,
    }
   } catch (e: Exception) {
    failure = (e.message ?: "Connection lost").take(180)
-   if (kind==LinkKind.LAN && !stopped) lanError = if (e is java.net.ConnectException || e is java.net.SocketTimeoutException)
+   if (kind==LinkKind.LAN && !stopped && pin==activePin()) lanError = if (e is java.net.ConnectException || e is java.net.SocketTimeoutException)
     "Cannot reach the computer. Check Wi-Fi sign-in, its current address and firewall. Bluetooth can stay connected."
     else failure
   }
   finally {
-   if (kind==LinkKind.LAN) openingLanEndpoint=null
+   if (kind==LinkKind.LAN) openingLanEndpoints.remove(link)
    if (pairingHeld) pairing.unlock()
    synchronized(lifecycle) {
     channel?.let { lost ->
@@ -352,11 +399,15 @@ class Connection internal constructor(private val service: CompanionService,
       service.features.files.abort(id)
      } }
      streams.entries.toList().forEach { (feature, origin) -> if (origin === lost && streams.remove(feature, origin)) {
-      if (feature == "audio") service.features.audio.stop() else service.features.screen.stop()
+      when (feature) { "audio" -> service.features.audio.stop(); "scrcpy" -> service.features.scrcpy.stop(); else -> service.features.screen.stop() }
      } }
     }
-    runCatching { opening.remove(kind)?.close() }
+    runCatching { opening.remove(link)?.close() }
     ready = routes.values().isNotEmpty()
+    if (routes.values().none { it.link.computer.fingerprint==pin }) {
+     desktopMedia.remove(pin); desktopSound.remove(pin)
+     if (pin==activePin()) { service.features.desktopMedia.clear(); service.features.sound.clearDesktop() }
+    }
     if (!stopped && !waitingForPair) {
      if (ready) connectedStatus() else {
       if (channel != null) service.features.disconnected()
@@ -366,10 +417,10 @@ class Connection internal constructor(private val service: CompanionService,
     }
    }
    synchronized(lifecycle) {
-    running.remove(kind)
-    val immediate = retryImmediately.remove(kind)
+    running.remove(link)
+    val immediate = retryImmediately.remove(link)
     val delay = if (immediate) 0L else (1L shl nextAttempt.coerceAtMost(6)) * 1000 + (0..500).random()
-    schedule(kind, if (immediate) 0 else nextAttempt, delay)
+    schedule(link, if (immediate) 0 else nextAttempt, delay)
    }
   }
  }

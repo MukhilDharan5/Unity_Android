@@ -10,6 +10,12 @@ import org.json.JSONObject
 /** Controls metadata sources in place; selecting/rendering never issues commands. */
 class MediaActivity : AdwaitaActivity() {
  private lateinit var ui: AdwaitaUi
+ private lateinit var outputPicker: Spinner
+ private lateinit var outputApply: Button
+ private lateinit var outputHint: TextView
+ private var outputChoices=emptyList<JSONObject>()
+ private var outputSignature=""
+ private var outputBusy=false
  private lateinit var picker: Spinner
  private lateinit var title: TextView
  private lateinit var artist: TextView
@@ -58,6 +64,13 @@ class MediaActivity : AdwaitaActivity() {
     }
    })
   }
+  val outputCard=ui.section(page,"Phone media output","Choose where normal phone music and videos play. Call audio is managed in Unity Phone.")
+  outputPicker=Spinner(this).apply { id=R.id.phone_media_output; minimumHeight=ui.dp(56); contentDescription="Phone media output" }
+  outputCard.addView(outputPicker)
+  outputHint=ui.label("",12f,secondary=true);outputCard.addView(outputHint)
+  outputApply=ui.button("Use output",true) { val index=outputPicker.selectedItemPosition; if(index in outputChoices.indices) outputCommand("media_output",outputChoices[index].getString("id")) };outputCard.addView(outputApply)
+  outputCard.addView(ui.button("Refresh outputs") { outputCommand("outputs") })
+  outputCard.addView(ui.button("Allow Unity in Shizuku") { runCatching { CompanionService.instance?.features?.privileged?.request() }.onFailure { Toast.makeText(this,it.message,Toast.LENGTH_LONG).show() } })
   val selection=ui.section(page,"Players","Choose a player on your laptop or phone.")
   picker=Spinner(this).apply {
    id=R.id.media_player_picker; minimumHeight=ui.dp(56); contentDescription="Media player"
@@ -101,7 +114,28 @@ class MediaActivity : AdwaitaActivity() {
   updating=true
   if (model!=signature) { picker.adapter=ui.choices(if (names.isEmpty()) listOf("No active players") else names,chevron=true); signature=model }
   picker.isEnabled=players.isNotEmpty(); picker.setSelection(players.indexOfFirst { key(it)==selected }.coerceAtLeast(0)); updating=false
-  renderPlayer();renderVolumes()
+  renderPlayer();renderVolumes();renderOutputs()
+ }
+ private fun renderOutputs() {
+  val output=soundState("phone").optJSONObject("media_output") ?: JSONObject()
+  outputChoices=output.optJSONArray("routes")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } } ?: emptyList()
+  val signature=outputChoices.joinToString("|") { it.optString("id")+":"+it.optBoolean("selected") }
+  if(signature!=outputSignature) {
+   outputSignature=signature;outputPicker.adapter=ui.choices(outputChoices.map { it.optString("name") }.ifEmpty { listOf("No media outputs available") },chevron=true)
+   outputPicker.setSelection(outputChoices.indexOfFirst { it.optBoolean("selected") }.coerceAtLeast(0))
+  }
+  val available=output.optBoolean("available") && outputChoices.isNotEmpty() && !outputBusy
+  outputPicker.isEnabled=available;outputApply.isEnabled=available
+  outputHint.text=output.optString("error").ifBlank { if(outputChoices.isEmpty()) "Allow Unity in Shizuku to choose phone media outputs" else "Media output only; your call audio choice is kept separately" }
+ }
+ private fun outputCommand(action: String,id: String?=null) {
+  val service=CompanionService.instance ?: return;if(outputBusy) return
+  val data=JSONObject().put("source","phone");if(id!=null) data.put("output",id)
+  outputBusy=true;renderOutputs()
+  Thread({
+   val error=runCatching { service.features.sound.command(action,data) }.exceptionOrNull()
+   runOnUiThread { outputBusy=false;if(!isDestroyed) { if(error!=null) Toast.makeText(this,error.message,Toast.LENGTH_LONG).show();render() } }
+  },"Unity-media-selection").start()
  }
  private fun soundState(origin: String): JSONObject {
   val sound=CompanionService.instance?.features?.sound

@@ -10,12 +10,13 @@ internal object CompanionEvents {
  private val observers = CopyOnWriteArraySet<() -> Unit>()
  private val main = Handler(Looper.getMainLooper())
  private val scheduled = AtomicBoolean(false)
- fun observe(observer: () -> Unit) { observers.add(observer) }
- fun remove(observer: () -> Unit) { observers.remove(observer) }
+ private val update=Runnable { scheduled.set(false); observers.forEach { it() } }
+ fun observe(observer: () -> Unit) { if (observers.isEmpty()) scheduled.set(false); observers.add(observer) }
+ fun remove(observer: () -> Unit) {
+  observers.remove(observer)
+  if (observers.isEmpty()) { main.removeCallbacks(update); scheduled.set(false) }
+ }
  fun changed() {
-  if (scheduled.compareAndSet(false, true)) main.post {
-   scheduled.set(false)
-   observers.forEach { it() }
-  }
+  if (observers.isNotEmpty() && scheduled.compareAndSet(false, true)) main.post(update)
  }
 }

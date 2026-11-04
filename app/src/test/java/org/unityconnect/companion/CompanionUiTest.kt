@@ -250,14 +250,14 @@ class CompanionUiTest {
   val service = serviceController.get()
   try {
    activity.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putString("host", "laptop.test").putBoolean("enable.files", true).commit()
-   // Explicit test fixture: no socket is opened or production data seeded.
-   service.connection.ready = true
+   // A framed fixture supplies a real selected-computer route without network sockets.
+   val connection = TestConnection(service)
    service.status("Test connection state", ConnectionPhase.CONNECTED)
    shadowOf(Looper.getMainLooper()).idle()
    assertEquals("Connected securely", activity.findViewById<TextView>(R.id.connection_title).text.toString())
    assertTrue(activity.findViewById<View>(R.id.send_file_button).isEnabled)
    capture(activity, "overview-connected-test")
-   service.connection.ready = false
+   connection.close()
    service.status("Test disconnection", ConnectionPhase.RECONNECTING)
    shadowOf(Looper.getMainLooper()).idle()
    assertEquals("Reconnecting…", activity.findViewById<TextView>(R.id.connection_title).text.toString())

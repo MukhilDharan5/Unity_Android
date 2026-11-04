@@ -124,7 +124,7 @@ class SamsungRoutinesTest {
    activity.findViewById<View>(R.id.setup_samsung_routines).performClick()
    val dialog = ShadowAlertDialog.getLatestAlertDialog()
    val text = shadowOf(dialog).message.toString()
-   listOf("UNITY_HOTSPOT_ON", "UNITY_HOTSPOT_OFF", "UNITY_BLUETOOTH_DISCONNECT", "Unity Preview", "choose the specific device", "cannot confirm").forEach { assertTrue(text, text.contains(it)) }
+   listOf("UNITY_HOTSPOT_ON", "UNITY_HOTSPOT_OFF", "UNITY_BLUETOOTH_DISCONNECT", activity.getString(R.string.app_name), "choose the specific device", "cannot confirm").forEach { assertTrue(text, text.contains(it)) }
    dialog.dismiss()
   } finally { controller.pause().stop().destroy() }
  }
