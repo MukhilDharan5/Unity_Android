@@ -1,5 +1,9 @@
 # Unity Android
 
+<img src="docs/images/companion-home.png" alt="Unity Android home screen" width="300"> <img src="docs/images/companion-overview.png" alt="Unity Android connection overview" width="300">
+
+Current Android interface rendered by UI tests with an unpaired test device.
+
 Unity **0.1.63** adds saved connection recovery details and acknowledged updates over Bluetooth or Wi-Fi. Install the matching Linux daemon for automatic address, port, Bluetooth adapter and authenticated TLS certificate updates. See [connection recovery](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/connection-recovery.md) for behavior and trust limits.
 
 Companion **0.1.60** removes the concurrent-app count limit for independent phone app windows. Each owns a separate scrcpy/Shizuku session, and closing one leaves the others running. The matching Linux app uses native phone icons, window names and desktop identities.
@@ -54,10 +58,6 @@ Preview **0.1.26** adds **Features → Laptop fingerprint approval** and credent
 This directory contains the native Kotlin companion: its connection service, feature handlers, permission flows, Adwaita-inspired Android interface, and tests. It connects to the independent [Unity Linux daemon](https://github.com/MukhilDharan5/Unity_Linux/blob/main/README.md) over concurrent authenticated Wi-Fi / LAN and Bluetooth sessions. Android and Linux have separate builds and release artifacts.
 
 Preview **0.1.25** fixes campus/public Wi-Fi: private address refresh over Bluetooth, campus IPv4/IPv6 support, a compatible LAN port and explicit Wi-Fi socket routing when mobile data is the default. All device data uses pinned TLS 1.3 on every network. Unknown Wi-Fi trust prompts for Public/shared or Private; plaintext discovery is removed. See [network behavior and setup](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/public-wifi.md).
-
-![Android companion interface](docs/images/android-ui.png)
-
-The image contains real Android widget renders from UI tests. The phone was not paired in these captures.
 
 The dedicated **Unity Gallery** Linux app uses the companion’s lightweight paginated photo/video listing and selected-item metadata API. Available EXIF/video/MediaStore information is read only when opening an item. The Linux daemon stores viewing originals temporarily; Download persists and Copy uses temporary clipboard storage. Enable photo/video access and File transfer, and update Linux and Android together. See [gallery behavior](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/gallery.md).
 

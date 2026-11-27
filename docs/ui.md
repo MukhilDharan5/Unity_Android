@@ -24,7 +24,7 @@ The companion owns fingerprint setup/approval, connection settings, media contro
 
 `AdwaitaScreensTest` renders fingerprint setup/review/reset and connection dialogs under `app/build/reports/unity-preview/`, including large-text captures. Phone UI tests live in Unity Phone. `PhoneRelayTest` checks that the companion declares no dialer components or direct call/provider permissions and exercises live event forwarding, metadata preservation, call-ID mapping and revocation cleanup.
 
-![Android companion light and dark widget renders](images/android-ui.png)
+<img src="images/companion-home.png" alt="Current Android home screen" width="300"> <img src="images/companion-overview.png" alt="Current Android connection overview" width="300">
 
 These are actual production-widget renders from automated Android UI tests, with no paired computer in the test environment.
 
