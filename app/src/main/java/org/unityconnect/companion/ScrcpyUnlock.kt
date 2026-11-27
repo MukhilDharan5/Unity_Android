@@ -31,15 +31,24 @@ internal fun stageScrcpyServer(server: ParcelFileDescriptor): File {
  } catch (error: Exception) { file.delete(); throw error }
 }
 
-internal fun launchScrcpyServer(file: File, scid: String, control: Boolean, video: Boolean = true): java.lang.Process {
- val builder = ProcessBuilder("/system/bin/app_process", "/", "com.genymobile.scrcpy.Server", ScrcpyFeature.VERSION,
-  "scid=$scid", "tunnel_forward=true", "video=$video", "audio=false", "control=$control", "max_size=1280", "max_fps=30",
-  "video_bit_rate=4000000", "cleanup=false", "clipboard_autosync=false", "power_on=$video", "log_level=warn")
+internal fun scrcpyServerCommand(scid: String, control: Boolean, video: Boolean = true, virtual: Boolean = false, desktop: Boolean = false, resizable: Boolean = false, desktopMode: String = "android"): List<String> {
+ require(!virtual || video && control)
+ require(!desktop || virtual); require(!resizable || virtual)
+ require(desktopMode in setOf("android", "samsung_dex") && (desktop || desktopMode == "android"))
+ val command = mutableListOf("/system/bin/app_process", "/", "com.genymobile.scrcpy.Server", ScrcpyFeature.VERSION,
+  "scid=$scid", "tunnel_forward=true", "video=$video", "audio=false", "control=$control", "max_size=${if (virtual) 2560 else 1280}", "max_fps=30",
+  "video_bit_rate=4000000", "cleanup=$virtual", "clipboard_autosync=false", "power_on=${video && !virtual}", "log_level=warn")
+ if (virtual) command.addAll(listOf("new_display=${if (desktop) "1920x1080/160" else if (resizable) "960x1280/160" else "1080x1920/420"}", "vd_destroy_content=true", "vd_system_decorations=$desktop", "keep_active=true", "display_ime_policy=hide", "flex_display=$resizable"))
+ return command
+}
+
+internal fun launchScrcpyServer(file: File, scid: String, control: Boolean, video: Boolean = true, virtual: Boolean = false, desktop: Boolean = false, resizable: Boolean = false, desktopMode: String = "android"): java.lang.Process {
+ val builder = ProcessBuilder(scrcpyServerCommand(scid, control, video, virtual, desktop, resizable, desktopMode))
  builder.environment()["CLASSPATH"] = file.path
  val child = builder.redirectErrorStream(true).start()
- Thread({ runCatching { child.inputStream.use { it.copyTo(object : java.io.OutputStream() {
-  override fun write(b: Int) {} ; override fun write(b: ByteArray, off: Int, len: Int) {}
- }) } } }, "unity-scrcpy-log").start()
+ Thread({ runCatching { child.inputStream.bufferedReader().useLines { lines ->
+  lines.forEach { android.util.Log.w("UnityScrcpyServer", it.take(2048)) }
+ } } }, "unity-scrcpy-log").start()
  return child
 }
 

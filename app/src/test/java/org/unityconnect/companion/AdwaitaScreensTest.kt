@@ -117,7 +117,7 @@ class AdwaitaScreensTest {
    val activity = controller.get()
    assertTrue(activity.findViewById<View>(R.id.authentication_approve).isEnabled)
    assertTrue(activity.findViewById<TextView>(R.id.authentication_request).text.contains(challenge.getString("username")))
-   assertEquals(Color.rgb(36, 36, 36), AdwaitaUi(activity).window)
+   assertEquals(Color.BLACK, AdwaitaUi(activity).window)
    assertNull(ShadowBiometricPrompt.getCurrentPrompt())
    capture(activity, "fingerprint-review-dark")
    auth.cancel("Request ended"); shadowOf(Looper.getMainLooper()).idle()

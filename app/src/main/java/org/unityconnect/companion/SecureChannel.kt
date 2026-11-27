@@ -30,7 +30,7 @@ internal object BluetoothSupport {
  fun validAddress(address: String) = BluetoothAdapter.checkBluetoothAddress(address.uppercase(java.util.Locale.ROOT))
 }
 internal class SecureChannel(val inputStream: InputStream, val outputStream: OutputStream,
- private val transport: Closeable, private val timeout: (Int) -> Unit) : Closeable {
+ private val transport: Closeable, private val timeout: (Int) -> Unit, val peerFingerprint: String? = null) : Closeable {
  @Volatile var isClosed = false
   private set
  var soTimeout: Int = 0
@@ -52,7 +52,7 @@ internal data class TlsEndpoint(val host: String, val port: Int, val context: SS
     raw.connect(address, connectTimeoutMs)
     val tls = context.socketFactory.createSocket(raw, host, port, true) as SSLSocket; onOpening(tls)
     tls.enabledProtocols = arrayOf("TLSv1.3"); tls.soTimeout = maxOf(4000, connectTimeoutMs); tls.startHandshake(); tls.soTimeout = readTimeout
-    return SecureChannel(tls.inputStream, tls.outputStream, tls) { tls.soTimeout = it }
+    return SecureChannel(tls.inputStream, tls.outputStream, tls, { tls.soTimeout = it }, PinnedTls.fingerprint(tls.session.peerCertificates[0]))
    } catch (e: Exception) { raw.close(); throw e }
   }
   val app = checkNotNull(android)
@@ -85,7 +85,7 @@ internal data class TlsEndpoint(val host: String, val port: Int, val context: SS
     override fun flush() = raw.outputStream.flush()
    }
    val tls = StreamTls(engine, input, output, raw); tls.handshake()
-   return SecureChannel(tls.inputStream, tls.outputStream, tls) { timeoutMs.set(it) }
+   return SecureChannel(tls.inputStream, tls.outputStream, tls, { timeoutMs.set(it) }, PinnedTls.fingerprint(engine.session.peerCertificates[0]))
   } catch (e: Exception) { raw.close(); throw e }
   finally { deadline.cancel(false) }
  }

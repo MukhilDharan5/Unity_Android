@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Looper
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.Locale
@@ -58,7 +59,22 @@ class SamsungRoutines(service: CompanionService) : Module(service, "samsung_rout
   val problem = notificationProblem(service)
   return status(problem == null, problem ?: "Configure keyword routines on your phone; execution is not confirmed")
  }
- override fun command(action: String, data: JSONObject): JSONObject = onMain {
+ override fun command(action: String, data: JSONObject): JSONObject {
+  if (action in setOf("hotspot_on", "hotspot_off") && Build.VERSION.SDK_INT >= 36 &&
+      Looper.myLooper() != Looper.getMainLooper()) {
+   require(data.length() == 0) { "This Samsung Routines action does not accept a payload" }
+   check(supported() && enabled()) { "Enable Samsung Routines on the phone" }
+   val privileged = service.features.privileged
+   val direct = if (privileged.available()) runCatching { privileged.access() }.getOrNull() else null
+   if (direct?.setWifiTethering(action == "hotspot_on") == true) {
+    return JSONObject().put("state", "tethering_requested").put("confirmed", false)
+     .put("reason", "Android accepted the hotspot request")
+   }
+  }
+  return postTrigger(action, data)
+ }
+
+ private fun postTrigger(action: String, data: JSONObject): JSONObject = onMain {
   val keyword = if (action == "disconnect_bluetooth_device") {
    require(data.length() == 1 && data.opt("address") is String) { "Choose exactly one Bluetooth device address" }
    val address = data.getString("address").uppercase(Locale.ROOT)
@@ -73,11 +89,17 @@ class SamsungRoutines(service: CompanionService) : Module(service, "samsung_rout
   check(capability.getString("status") == "available") { capability.getString("reason") }
   val open = PendingIntent.getActivity(service, TAG.hashCode(), Intent(service, MainActivity::class.java)
    .putExtra("phone_action", "samsung_routines"), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+  // Samsung matches the fixed hotspot keyword while the phone may be locked.
+  // Device-specific Bluetooth triggers carry an address and stay private.
+  val visibility = when (action) {
+   "hotspot_on", "hotspot_off" -> Notification.VISIBILITY_PUBLIC
+   else -> Notification.VISIBILITY_PRIVATE
+  }
   val notification = Notification.Builder(service, CHANNEL)
    .setSmallIcon(R.drawable.ic_unity_symbolic).setContentTitle(keyword)
    .setContentText("$keyword · Trigger sent; execution is not confirmed.")
    .setContentIntent(open).setAutoCancel(true).setTimeoutAfter(60_000)
-   .setVisibility(Notification.VISIBILITY_PRIVATE).build()
+   .setVisibility(visibility).build()
   val manager = service.getSystemService(NotificationManager::class.java)
   // Each command creates a fresh post, including repeated identical actions.
   // Keep one short-lived trigger without replacing the connection notification.

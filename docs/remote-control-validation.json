@@ -1,0 +1,43 @@
+{
+  "date": "2026-11-21",
+  "timezone": "Asia/Kolkata",
+  "android_version": "0.1.49",
+  "android_version_code": 50,
+  "android_tests": {
+    "tests": 186,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "android_lint": {
+    "errors": 0,
+    "warnings": 29
+  },
+  "additional_remote_input_regression": "passed, including missing display bounds",
+  "linux_checks": {
+    "protocol_and_plugin_tests": 28,
+    "gnome_capture_tests": 6,
+    "scrcpy_bridge_tests": 3,
+    "screen_integration_tests": 1,
+    "scrcpy_integration_tests": 1,
+    "release_workspace_build": "passed",
+    "python_compile": "passed"
+  },
+  "hardware": {
+    "phone": "Samsung SM-M356B",
+    "update": "wireless ADB install -r; original package and signer retained",
+    "home": "nine groups visible on the physical phone without scrolling",
+    "standalone_input": {
+      "tap": "opened Media through Unity remote_input",
+      "swipe": "scrolled Files and clipboard through Unity remote_input",
+      "text": "verified unity-input-check in a local unsent URL field through Unity remote_input; test text removed; original keyboard retained"
+    },
+    "phone_to_laptop_screen": "scrcpy start completed with control=true and streaming; stopped after test",
+    "laptop_to_phone_screen": "desktop start completed with streaming and input_enabled=true; stopped after test"
+  },
+  "limits": [
+    "Shizuku requires authorization and must be restarted after a non-root phone reboot.",
+    "Unicode and literal %s typing use Unity keyboard with a focused field.",
+    "Physical secure unlock, calls, display extension and panel power-off were not exercised in this change."
+  ]
+}

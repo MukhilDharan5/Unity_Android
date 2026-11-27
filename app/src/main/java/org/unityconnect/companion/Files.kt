@@ -55,7 +55,7 @@ class FileFeature(service: CompanionService) : Module(service, "files") {
    "begin" -> {
     require(incoming.size < 4 && !incoming.containsKey(transfer))
     val name = data.getString("name"); require(Protocol.safeName(name))
-    val size = data.getLong("size"); require(size in 0..Protocol.MAX_FILE)
+    val size = data.getLong("size"); require(size >= 0)
     val digest = data.getString("sha256"); require(digest.length == 64 && Protocol.unhex(digest).size == 32)
     val root = File(service.filesDir, "received").apply { mkdirs() }
     val file = File(root, ".$transfer.part"); check(file.createNewFile()) { "Transfer already exists" }
@@ -65,7 +65,7 @@ class FileFeature(service: CompanionService) : Module(service, "files") {
     val t = incoming[transfer] ?: error("Unknown transfer")
     val encoded = data.getString("data"); require(encoded.length <= 65536)
     val bytes = Base64.decode(encoded, Base64.NO_WRAP)
-    require(bytes.size <= 49152 && t.count + bytes.size <= t.size)
+    require(bytes.size <= 49152 && bytes.size.toLong() <= t.size - t.count)
     t.stream.write(bytes); t.hash.update(bytes); t.count += bytes.size
    }
    "end" -> {
@@ -98,11 +98,10 @@ class FileFeature(service: CompanionService) : Module(service, "files") {
   var transferSender: ((JSONObject) -> Unit)? = null
   try {
    // Document providers may return a one-shot stream or change between opens.
-   // Hash and send the same bounded local snapshot, opening the URI only once.
+   // Hash and send the same disk-backed snapshot with bounded buffers, opening the URI only once.
    var size = 0L; val hash = MessageDigest.getInstance("SHA-256"); val buffer = ByteArray(49152)
    resolver.openInputStream(uri)?.use { input -> snapshot.outputStream().use { output ->
-    while (true) { val n = input.read(buffer); if (n < 0) break; size += n
-     require(size <= Protocol.MAX_FILE) { "File exceeds the 64 MiB limit" }
+    while (true) { val n = input.read(buffer); if (n < 0) break; size = Math.addExact(size, n.toLong())
      output.write(buffer, 0, n); hash.update(buffer, 0, n)
     }
    } } ?: error("File unavailable")
@@ -123,6 +122,12 @@ class FileFeature(service: CompanionService) : Module(service, "files") {
 }
 class PhotoFeature(service: CompanionService) : Module(service, "photos") {
  private val visible = ConcurrentHashMap<String, Uri>()
+ private fun selected(data: JSONObject): Uri {
+  val token = data.getString("id"); require(Protocol.validId(token))
+  val uri = visible[token] ?: error("Gallery selection expired; refresh the list")
+  check(allowed(uri.path.orEmpty().contains("/video/"))) { "Photo/video access was revoked" }
+  return uri
+ }
  private fun allowed(video: Boolean): Boolean {
   val permission = if (Build.VERSION.SDK_INT >= 33) {
    if (video) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_MEDIA_IMAGES
@@ -134,40 +139,53 @@ class PhotoFeature(service: CompanionService) : Module(service, "photos") {
  override fun command(action: String, data: JSONObject): JSONObject {
   when (action) {
    "list" -> {
+    val summary = data.optBoolean("summary_only", false)
+    val imageOffset = data.optInt("image_offset", 0); val videoOffset = data.optInt("video_offset", 0)
+    require(imageOffset in 0..1000000 && videoOffset in 0..1000000)
     val candidates = mutableListOf<Pair<JSONObject, Uri>>()
     for ((video, collection) in listOf(false to MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true to MediaStore.Video.Media.EXTERNAL_CONTENT_URI)) {
      if (!allowed(video)) continue
-     val columns = mutableListOf("_id", "_display_name", "_size", "date_added", "width", "height", "mime_type")
-     if (video) columns.add("duration")
-     try { service.contentResolver.query(collection, columns.toTypedArray(), null, null, "date_added DESC")?.use { c ->
+     val columns = if (summary) mutableListOf("_id", "date_added") else
+      mutableListOf("_id", "_display_name", "_size", "date_added", "width", "height", "mime_type")
+     if (video && !summary) columns.add("duration")
+     try { service.contentResolver.query(collection, columns.toTypedArray(), null, null, "date_added DESC, _id DESC")?.use { c ->
       var count = 0
-      while (c.moveToNext() && count++ < 60) {
+      val offset = if (video) videoOffset else imageOffset
+      if (offset > 0) c.moveToPosition(offset - 1)
+      while (c.moveToNext() && count++ < 61) {
        val uri = ContentUris.withAppendedId(collection, c.getLong(0))
-       val item = JSONObject().put("name", Protocol.text(c.getString(1) ?: if (video) "Video" else "Photo", 255))
+       val item = if (summary) JSONObject().put("timestamp", c.getLong(1) * 1000).put("kind", if (video) "video" else "image") else JSONObject().put("name", Protocol.text(c.getString(1) ?: if (video) "Video" else "Photo", 255))
         .put("size", c.getLong(2).coerceAtLeast(0)).put("timestamp", c.getLong(3) * 1000)
         .put("width", c.getInt(4)).put("height", c.getInt(5)).put("kind", if (video) "video" else "image")
         .put("mime", c.getString(6) ?: if (video) "video/mp4" else "image/jpeg")
-       if (video) item.put("duration", c.getLong(7).coerceAtLeast(0))
+       if (video && !summary) item.put("duration", c.getLong(7).coerceAtLeast(0))
        candidates.add(item to uri)
       }
      } } catch (_: SecurityException) { /* A per-type permission may have just changed. */ }
     }
-    val items = JSONArray(); visible.clear()
+    val items = JSONArray()
+    if (imageOffset == 0 && videoOffset == 0) visible.clear()
+    check(visible.size < 10000) { "Refresh the gallery to browse again" }
+    var nextImage = imageOffset; var nextVideo = videoOffset
     for ((item, uri) in candidates.sortedByDescending { it.first.optLong("timestamp") }.take(60)) {
      val token = UUID.randomUUID().toString().replace("-", "")
      visible[token] = uri; items.put(item.put("id", token))
+     if (item.optString("kind") == "video") nextVideo++ else nextImage++
     }
     return JSONObject().put("items", items).put("preview_supported", true).put("video_supported", true).put("clipboard_supported", true)
+     .put("temporary_view_supported", true).put("metadata_supported", true)
+     .put("has_more", candidates.size > 60).put("image_offset", nextImage).put("video_offset", nextVideo)
    }
    "preview" -> {
     val token = data.getString("id"); val edge = data.optInt("edge", 256)
     require(Protocol.validId(token) && edge in 64..320)
-    val uri = visible[token] ?: error("Gallery selection expired; refresh the list")
+    val uri = selected(data)
     val thumbnail = service.contentResolver.loadThumbnail(uri, Size(edge, edge), null)
     try { return JSONObject().put("id", token).put("preview", ImagePreview.encode(thumbnail, edge)) }
     finally { thumbnail.recycle() }
    }
-   "get" -> return service.features.files.send(visible[data.getString("id")] ?: error("Gallery selection expired; refresh the list"),
+   "metadata" -> return GalleryMetadata.read(service.contentResolver, selected(data), data.getString("id"))
+   "get" -> return service.features.files.send(selected(data),
     data.optString("transfer_id").ifEmpty { null })
    else -> error("Unsupported action")
   }

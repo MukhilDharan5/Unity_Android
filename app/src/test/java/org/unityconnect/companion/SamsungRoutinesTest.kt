@@ -52,6 +52,8 @@ class SamsungRoutinesTest {
     val posted = notice(); assertNotEquals(previous, posted.id); previous = posted.id
     assertEquals(keyword, posted.notification.extras.getString(Notification.EXTRA_TITLE))
     assertTrue(posted.notification.extras.getString(Notification.EXTRA_TEXT)!!.startsWith(keyword))
+    val visibility = if (action.startsWith("hotspot_")) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE
+    assertEquals(visibility, posted.notification.visibility)
     assertEquals(SamsungRoutines.CHANNEL, posted.notification.channelId)
     assertEquals(60_000L, posted.notification.timeoutAfter)
     assertEquals(0, posted.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE)

@@ -11,7 +11,7 @@ internal class ConnectionRoutes<T : Any> {
  @Synchronized fun values() = links.values.toList()
  @Synchronized fun kinds(peer: String? = null) = links.keys.filter { peer == null || it.first == peer }.map { it.second }.toSet()
  @Synchronized fun select(feature: String, peer: String = ""): T? {
-  val bulk = feature in setOf("files", "photos", "browsing", "audio", "screen", "scrcpy")
+  val bulk = feature in setOf("files", "photos", "browsing", "audio", "screen", "scrcpy", "camera", "microphone")
   return if (bulk) links[peer to LinkKind.LAN] ?: links[peer to LinkKind.BLUETOOTH] else links[peer to LinkKind.BLUETOOTH] ?: links[peer to LinkKind.LAN]
  }
 }

@@ -7,7 +7,8 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /** A framed peer for exercising the production coordinator, queues and dispatch. TLS has its own tests. */
-internal class TestConnection(private val service: CompanionService, both: Boolean = false, savedHost: String = "test.invalid") : Closeable {
+internal class TestConnection(private val service: CompanionService, both: Boolean = false, savedHost: String = "test.invalid",
+ savedBluetooth: String = "AA:BB:CC:DD:EE:FF") : Closeable {
  val lan = Peer()
  val bluetooth = Peer()
  val attempts = java.util.concurrent.atomic.AtomicInteger()
@@ -20,7 +21,7 @@ internal class TestConnection(private val service: CompanionService, both: Boole
   service.connection.stop()
   service.getSharedPreferences("settings", 0).edit().putString("host", savedHost)
    .putString("fingerprint", "ab".repeat(32)).putString("transport", if (both) "both" else "lan")
-   .putString("bluetooth_address", "AA:BB:CC:DD:EE:FF").commit()
+   .putString("bluetooth_address", savedBluetooth).commit()
   connection = Connection(service, { "cd".repeat(32) }, {}, { endpoint, opening ->
    val peer = if (endpoint.bluetooth) {
     attempts.incrementAndGet()
@@ -36,7 +37,7 @@ internal class TestConnection(private val service: CompanionService, both: Boole
   })
   service.connection = connection
   connection.start()
-  await { connection.ready && connection.desktopAvailable("lock") && (!both || savedHost.isBlank() || connection.transportLabel == "Bluetooth + Wi-Fi / LAN") }
+  await { connection.ready && connection.desktopAvailable("lock") && (!both || savedHost.isBlank() || savedBluetooth.isBlank() || connection.transportLabel == "Bluetooth + Wi-Fi / LAN") }
  }
  override fun close() = connection.stop()
  fun await(test: () -> Boolean) {
@@ -47,6 +48,9 @@ internal class TestConnection(private val service: CompanionService, both: Boole
   val messages = LinkedBlockingQueue<JSONObject>()
   private var incoming = LinkedBlockingQueue<ByteArray>()
   @Volatile var closed = false
+  @Volatile var fingerprint: String? = null
+  @Volatile var beforeWrite: (JSONObject) -> Unit = {}
+  var onClose: () -> Unit = {}
   private var secure: SecureChannel? = null
   @Synchronized fun channel(): SecureChannel {
    incoming = LinkedBlockingQueue(); closed = false
@@ -64,6 +68,7 @@ internal class TestConnection(private val service: CompanionService, both: Boole
     @Synchronized override fun flush() {
      if (size() == 0) return
      val message = Protocol.read(DataInputStream(ByteArrayInputStream(toByteArray()))); reset()
+     beforeWrite(message)
      when (message.getString("type")) {
       "hello" -> send(JSONObject().put("type", "challenge").put("nonce", "ef".repeat(32)))
       "proof" -> {
@@ -74,7 +79,7 @@ internal class TestConnection(private val service: CompanionService, both: Boole
      }
     }
    }
-   return SecureChannel(input, output, Closeable { closed = true; frames.offer(byteArrayOf()) }, {}).also { secure = it }
+   return SecureChannel(input, output, Closeable { onClose(); closed = true; frames.offer(byteArrayOf()) }, {}, fingerprint).also { secure = it }
   }
   fun send(message: JSONObject) {
    val bytes = ByteArrayOutputStream(); Protocol.write(DataOutputStream(bytes), message); incoming.put(bytes.toByteArray())

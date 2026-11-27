@@ -23,7 +23,7 @@ interface Feature {
 abstract class Module(protected val service: CompanionService, final override val id: String) : Feature {
  protected fun granted(permission: String) = service.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
  protected fun enabled() = service.getSharedPreferences("settings", 0).getBoolean("enable.$id", id == "clipboard" || !sensitive())
- private fun sensitive() = id in listOf("notifications", "notification_actions", "sms", "call_notifications", "call_control", "clipboard", "files", "photos", "browsing", "media", "audio", "remote_input", "lock", "screen", "scrcpy", "unlock", "authentication", "samsung_routines", "phone_connectivity")
+ private fun sensitive() = id in listOf("notifications", "notification_actions", "sms", "call_notifications", "call_control", "clipboard", "files", "photos", "browsing", "media", "audio", "camera", "microphone", "remote_input", "lock", "screen", "scrcpy", "apps", "unlock", "authentication", "samsung_routines", "phone_connectivity", "peripherals", "shell", "health", "wellbeing", Continuity.ID)
  protected fun status(ok: Boolean = true, reason: String = "") = when {
   !enabled() -> cap(id, "disabled", "Enable this feature on your phone")
   !ok -> cap(id, "permission_required", reason)
@@ -141,11 +141,14 @@ class HotspotFeature(service: CompanionService) : Module(service, "hotspot") {
 class FeatureRegistry(val service: CompanionService) {
  internal val privileged = ShizukuScrcpy(service)
  val scrcpy = ScrcpyFeature(service)
+ val apps = PhoneApps(service)
  val unlock = PhoneUnlock(service)
  val battery = Battery(service)
  val network = NetworkStatus(service)
  val calls = CallNotifications(service)
  val callControl = CallControl(service)
+ internal val wellbeing = WellBeingFeature(service)
+ val health = HealthFeature(service)
  val files = FileFeature(service)
  val find = FindFeature(service)
  val media = MediaFeature(service)
@@ -153,25 +156,32 @@ class FeatureRegistry(val service: CompanionService) {
  val sound = SoundFeature(service)
  val authentication = PhoneAuthentication(service)
  val audio = AudioRouting(service)
+ val camera = PhoneInput(service, "camera")
+ val microphone = PhoneInput(service, "microphone")
  val lock = DeviceLock(service)
  val screen = ScreenSharing(service)
  val sms = SmsFeature(service)
  val clipboard = ClipboardFeature(service)
  val phoneConnectivity = PhoneConnectivity(service)
+ internal val peripherals = PhonePeripherals(service)
+ internal val shell = ShellScripts(service)
+ internal val continuity = Continuity(service)
  val modules: Map<String, Feature> = listOf(
   LocalFeature(service, "pairing"), LocalFeature(service, "reconnect"), battery, network,
   object : Module(service, "connectivity") { override fun capability() = cap(id, reason = "Pinned TLS over simultaneous Bluetooth and Wi-Fi / LAN connections") },
   NotificationFeature(service), NotificationActions(service), sms, calls,
   callControl,
-  clipboard, files, PhotoFeature(service), UrlFeature(service), BrowseFeature(service), media, desktopMedia, sound, audio, lock, screen, scrcpy, unlock, authentication,
+  clipboard, health, wellbeing, files, PhotoFeature(service), UrlFeature(service), BrowseFeature(service), media, desktopMedia, sound, audio, camera, microphone, lock, screen, scrcpy, apps, unlock, authentication,
   object : Module(service, "media_artwork") { override fun capability() = if (desktopMedia.capability().optString("status")=="available") cap(id, reason="Track-scoped 1024-pixel cover updates") else cap(id,"disabled","Enable media controls") },
   RingerFeature(service), find, RemoteInputFeature(service),
-  HotspotFeature(service), SamsungRoutines(service), phoneConnectivity
+  HotspotFeature(service), SamsungRoutines(service), phoneConnectivity, peripherals, shell, continuity
  ).associateBy { it.id }
- fun capabilities(computerPin:String?=null) = JSONArray(modules.values.map { if(it.id=="authentication" && computerPin!=null) authentication.capabilityFor(computerPin) else it.capability() })
+ fun capabilities(computerPin:String?=null, continuitySupported:Boolean=false, inputsSupported:Boolean=false) =
+  JSONArray(modules.values.filter { (it.id != Continuity.ID || continuitySupported) && (it.id !in listOf("camera", "microphone") || inputsSupported) }
+   .map { if(it.id=="authentication" && computerPin!=null) authentication.capabilityFor(computerPin) else it.capability() })
  fun publish() {
-  authentication.settingsChanged(); audio.settingsChanged(); screen.settingsChanged(); scrcpy.settingsChanged(); find.settingsChanged(); sound.watch(); clipboard.watch()
-  phoneConnectivity.watch(); callControl.settingsChanged()
+  health.settingsChanged(); shell.settingsChanged(); authentication.settingsChanged(); camera.settingsChanged(); microphone.settingsChanged(); audio.settingsChanged(); screen.settingsChanged(); scrcpy.settingsChanged(); find.settingsChanged(); sound.watch(); clipboard.watch()
+  phoneConnectivity.watch(); peripherals.watch(); callControl.settingsChanged(); continuity.settingsChanged()
   if (desktopMedia.capability().getString("status")!="available") desktopMedia.clear()
   if (!service.connection.ready) return
   service.connection.send(JSONObject().put("type", "capabilities").put("capabilities", capabilities()))
@@ -182,5 +192,5 @@ class FeatureRegistry(val service: CompanionService) {
    runCatching(publish).onFailure { android.util.Log.w("Unity", "A feature could not refresh; connection retained") }
   }
  }
- fun disconnected() { battery.stop(); audio.stop(); screen.stop(); scrcpy.stop(); files.abortAll(); find.stop(); media.stop(); desktopMedia.clear(); sound.stop(); sms.stop(); network.stop(); clipboard.disconnected(); phoneConnectivity.stop() }
+ fun disconnected() { shell.stop(); camera.stop(); microphone.stop(); battery.stop(); audio.stop(); screen.stop(); scrcpy.stop(); files.abortAll(); find.stop(); media.stop(); desktopMedia.clear(); sound.stop(); sms.stop(); network.stop(); clipboard.disconnected(); phoneConnectivity.stop(); peripherals.stop(); continuity.settingsChanged() }
 }

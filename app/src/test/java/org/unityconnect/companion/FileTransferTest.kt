@@ -140,4 +140,38 @@ class FileTransferTest {
    assertFalse(service.cacheDir.listFiles()!!.any { it.name.startsWith("unity-send-") })
   } finally { controller.destroy(); source.delete(); shadowOf(Looper.getMainLooper()).idle() }
  }
+ @Test fun filesLargerThan64MiBStreamAndLargeDeclarationsRemainSparse() {
+  val controller = Robolectric.buildService(CompanionService::class.java).create()
+  val service = controller.get()
+  val root = File(service.cacheDir, "large-download-test").apply { mkdirs() }
+  val provider = Provider(root); register(service, "media", provider)
+  try {
+   val feature = service.features.files
+   val id = "34".repeat(16)
+   feature.command("begin", JSONObject().put("id",id).put("name","large.bin")
+    .put("size",6L*1024*1024*1024).put("sha256",digest(byteArrayOf())))
+   assertEquals(0L, File(service.filesDir,"received/.$id.part").length())
+   feature.command("abort",JSONObject().put("id",id))
+   val block=ByteArray(49152) { (it % 251).toByte() }
+   val total=65L*1024*1024+17
+   val hash=MessageDigest.getInstance("SHA-256")
+   var offset=0L
+   while(offset<total) { val length=minOf(block.size.toLong(),total-offset).toInt();hash.update(block,0,length);offset+=length }
+   val expected=Protocol.hex(hash.digest())
+   feature.command("begin",JSONObject().put("id",id).put("name","large-video.mp4").put("size",total).put("sha256",expected))
+   offset=0
+   while(offset<total) {
+    val length=minOf(block.size.toLong(),total-offset).toInt()
+    feature.command("chunk",chunk(id,if(length==block.size) block else block.copyOf(length)));offset+=length
+   }
+   feature.command("end",JSONObject().put("id",id))
+   val saved=File(root,provider.published.single().lastPathSegment!!)
+   assertEquals(total,saved.length())
+   val actual=MessageDigest.getInstance("SHA-256")
+   saved.inputStream().use { input -> while(true) { val count=input.read(block);if(count<0)break;actual.update(block,0,count) } }
+   assertEquals(expected,Protocol.hex(actual.digest()))
+   assertTrue(File(service.filesDir,"received").listFiles()!!.isEmpty())
+  } finally {controller.destroy();root.deleteRecursively();shadowOf(Looper.getMainLooper()).idle()}
+ }
+
 }

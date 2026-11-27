@@ -17,8 +17,8 @@ android {
   applicationId = "org.unityconnect.companion"
   minSdk = 29
   targetSdk = 35
-  versionCode = 45
-  versionName = "0.1.44"
+  versionCode = 64
+  versionName = "0.1.63"
   resValue("string", "app_name", "Unity")
   resValue("string", "peer_name_suffix", "")
   resValue("string", "keyboard_label", "Unity remote keyboard")
@@ -71,7 +71,7 @@ val verifyScrcpyServer = tasks.register("verifyUnityScrcpyServer") {
   val server = file("src/main/assets/scrcpy/server.jar")
   check(server.isFile) { "Missing pinned scrcpy 5.0.1 server; see Unity_Linux/docs/scrcpy.md" }
   val actual = MessageDigest.getInstance("SHA-256").digest(server.readBytes()).joinToString("") { "%02x".format(it) }
-  check(actual == "764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536") { "scrcpy server checksum mismatch" }
+  check(actual == "bd5bddb41d7519374d63530e23a7bf428edd76fd7a0ac9bc4670524babcc181e") { "scrcpy server checksum mismatch" }
   check(file("src/main/assets/scrcpy/LICENSE").isFile) { "Missing upstream scrcpy license" }
  }
 }

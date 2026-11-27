@@ -29,10 +29,11 @@ class PhoneConnectivity(service: CompanionService) : Module(service, "phone_conn
   }
  }
  private fun bluetoothPermission() = Build.VERSION.SDK_INT < 31 || granted(Manifest.permission.BLUETOOTH_CONNECT)
+ private fun needsBluetoothInventory() = enabled() || service.features.peripherals.sharing()
  private val receiver = object : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
-   if (!watching || !enabled()) return
-   hotspotChanged(intent)
+   if (!watching || !needsBluetoothInventory()) return
+   if (enabled()) hotspotChanged(intent)
    if (intent.action == BluetoothDevice.ACTION_ACL_CONNECTED || intent.action == BluetoothDevice.ACTION_ACL_DISCONNECTED) {
     val device = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
      else @Suppress("DEPRECATION") intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
@@ -53,13 +54,13 @@ class PhoneConnectivity(service: CompanionService) : Module(service, "phone_conn
  private val poll = object : Runnable {
   override fun run() {
    if (!watching) return
-   if (!enabled() || !service.connection.ready) { stopNow(); return }
+   if (!needsBluetoothInventory() || !service.connection.ready) { stopNow(); return }
    publish(); main.postDelayed(this, 10_000)
   }
  }
  override fun capability() = status(reason = "Phone mobile hotspot state and connected Bluetooth devices; allow Nearby devices for Bluetooth")
  fun watch() { main.post {
-  if (!enabled() || !service.connection.ready) { stopNow(); return@post }
+  if (!needsBluetoothInventory() || !service.connection.ready) { stopNow(); return@post }
   if (!watching) {
    watching = true; generation++
    val filter = IntentFilter(HOTSPOT_STATE_CHANGED).apply {
@@ -81,7 +82,7 @@ class PhoneConnectivity(service: CompanionService) : Module(service, "phone_conn
   for (id in ids) if (requested.add(id)) {
    val listener = object : BluetoothProfile.ServiceListener {
     override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) { main.post {
-     if (!watching || epoch != generation || !enabled() || !bluetoothPermission()) {
+     if (!watching || epoch != generation || !needsBluetoothInventory() || !bluetoothPermission()) {
       runCatching { adapter?.closeProfileProxy(profile, proxy) }; return@post
      }
      profiles[profile] = proxy; publish()
@@ -159,11 +160,24 @@ class PhoneConnectivity(service: CompanionService) : Module(service, "phone_conn
  }
  fun publish(force: Boolean = false) {
   if (Looper.myLooper() != Looper.getMainLooper()) { main.post { publish(force) }; return }
-  if (!enabled() || !service.connection.ready) return
+  if (!needsBluetoothInventory() || !service.connection.ready) return
   openProfiles()
+  if (!enabled()) { lastPublished = ""; hotspotEnabled = null; return }
   val state = snapshot(); val text = state.toString()
   if (force || text != lastPublished) runCatching { service.event(id, state); lastPublished = text }
   service.uiChanged()
+ }
+ internal fun connectedAudioDevices(): List<BluetoothDevice> {
+  if (!bluetoothPermission()) return emptyList()
+  val connected = profiles.filterKeys { it != BluetoothProfile.HID_DEVICE }.values
+   .flatMap { runCatching { it.connectedDevices }.getOrDefault(emptyList()) }
+  val headsets = acl.values.filter { device ->
+   try { device.bluetoothClass?.deviceClass in setOf(
+    BluetoothClass.Device.AUDIO_VIDEO_WEARABLE_HEADSET, BluetoothClass.Device.AUDIO_VIDEO_HEADPHONES,
+    BluetoothClass.Device.AUDIO_VIDEO_HANDSFREE, BluetoothClass.Device.AUDIO_VIDEO_LOUDSPEAKER
+   ) } catch (_: SecurityException) { false }
+  }
+  return (connected + headsets).distinctBy { it.address }
  }
  override fun command(action: String, data: JSONObject): JSONObject = onMain {
   require(action == "refresh" && data.length() == 0)

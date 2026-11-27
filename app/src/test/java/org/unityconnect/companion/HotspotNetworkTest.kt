@@ -43,8 +43,9 @@ class HotspotNetworkTest {
   return network
  }
  private fun route(network:Network, interfaceName:String, host:String, prefix:Int, type:Int=RouteInfo.RTN_UNICAST) {
+  val gateway = InetAddress.getByName(if (':' in host) "::" else "0.0.0.0")
   val route=RouteInfo::class.java.getDeclaredConstructor(IpPrefix::class.java,InetAddress::class.java,String::class.java,Int::class.javaPrimitiveType)
-   .apply { isAccessible=true }.newInstance(IpPrefix(InetAddress.getByName(host),prefix),InetAddress.getByName("0.0.0.0"),interfaceName,type)
+   .apply { isAccessible=true }.newInstance(IpPrefix(InetAddress.getByName(host),prefix),gateway,interfaceName,type)
   shadowOf(manager).setLinkProperties(network,LinkProperties().apply { this.interfaceName=interfaceName;addRoute(route) })
  }
  @Test fun ownHotspotIsSelectedWithoutInternetOrAClientWifiTransport() {
@@ -90,7 +91,8 @@ class HotspotNetworkTest {
    .put("encrypted",true).put("tls","TLSv1.3").put("lan_endpoints",advertised))
   assertEquals(21,paths.candidates("192.168.1.38",17161).size)
   val selected=LanNetwork.endpoints(context,paths.candidates("192.168.1.38",17161))
-  assertEquals(12,selected.size)
+  assertEquals(21, selected.size)
+  assertTrue(selected.any { it.first == LanAddress("192.168.1.38", 17161) })
   assertEquals(LanAddress("192.168.182.42",1764),selected.first().first)
   assertEquals(hotspot,selected.first().second.network)
  }
@@ -102,6 +104,33 @@ class HotspotNetworkTest {
   assertFalse(matches("10.1.1.1","192.168.182.1",0))
   assertFalse(matches("::1","192.168.182.1",24))
   assertFalse(matches("224.0.0.1","192.168.182.1",24))
+ }
+ @Test fun directIpv6DoesNotDisplaceAPreferredDirectIpv4Endpoint() {
+  val wifi = network(1, NetworkCapabilities.TRANSPORT_WIFI, true)
+  val ethernet = network(9, NetworkCapabilities.TRANSPORT_ETHERNET)
+  route(wifi, "wlan0", "192.168.1.0", 24)
+  route(ethernet, "eth0", "2001:db8::", 64)
+  val ipv4 = LanAddress("192.168.1.38", 1764)
+  val ipv6 = LanAddress("2001:db8::38", 1764)
+  assertEquals(listOf(ipv4, ipv6), LanNetwork.endpoints(context, listOf(ipv4, ipv6)).map { it.first })
+ }
+ @Test fun losingDefaultWifiDoesNotRetireALiveLanSocketUntilWifiActuallyDisappears() {
+  val wifi = network(1, NetworkCapabilities.TRANSPORT_WIFI, true)
+  route(wifi, "wlan0", "192.168.1.0", 24)
+  val controller = Robolectric.buildService(CompanionService::class.java).create()
+  val service = controller.get()
+  try { TestConnection(service, savedHost = "192.168.1.38").use { fixture ->
+   network(0, NetworkCapabilities.TRANSPORT_CELLULAR, true)
+   service.connection.networkChanged(wifi, lost = true, defaultOnly = true)
+   assertTrue(service.connection.ready)
+   assertFalse(fixture.lan.closed)
+   fixture.lan.send(JSONObject().put("type", "ping"))
+   fixture.lan.next { it.optString("type") == "pong" }
+   assertEquals(1, fixture.lanAttempts.get())
+   shadowOf(manager).removeNetwork(wifi)
+   service.connection.networkChanged(wifi, lost = true)
+   fixture.await { fixture.lanAttempts.get() == 2 && service.connection.ready }
+  } } finally { controller.destroy() }
  }
  @Test fun hotspotBroadcastRecoveryDoesNotRequirePhoneConnectivityFeatureSharing() {
   val controller=Robolectric.buildService(CompanionService::class.java).create()

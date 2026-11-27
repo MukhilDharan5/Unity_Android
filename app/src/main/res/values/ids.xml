@@ -11,10 +11,12 @@
  <item type="id" name="unity_root"/>
  <item type="id" name="page_overview"/>
  <item type="id" name="page_sharing"/>
+ <item type="id" name="page_devices"/>
  <item type="id" name="page_features"/>
  <item type="id" name="page_settings"/>
  <item type="id" name="nav_overview"/>
  <item type="id" name="nav_sharing"/>
+ <item type="id" name="nav_devices"/>
  <item type="id" name="nav_features"/>
  <item type="id" name="nav_settings"/>
  <item type="id" name="connection_title"/>
@@ -69,6 +71,21 @@
  <item name="setup_samsung_routines" type="id" />
  <item name="feature_phone_connectivity" type="id" />
  <item name="phone_bluetooth_permission" type="id" />
+ <item name="feature_peripherals" type="id" />
  <item name="phone_bluetooth_devices" type="id" />
  <item type="id" name="phone_media_output"/>
+ <item type="id" name="page_sections"/>
+ <item type="id" name="section_back"/>
+ <item type="id" name="nav_media"/>
+ <item type="id" name="page_media"/>
+ <item type="id" name="nav_screens"/>
+ <item type="id" name="page_screens"/>
+ <item type="id" name="nav_remote"/>
+ <item type="id" name="page_remote"/>
+ <item type="id" name="nav_notifications"/>
+ <item type="id" name="page_notifications"/>
+ <item type="id" name="open_shizuku"/>
+ <item type="id" name="remote_access_status"/>
+ <item type="id" name="remember_camera"/>
+ <item type="id" name="remember_microphone"/>
 </resources>

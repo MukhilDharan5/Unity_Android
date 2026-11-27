@@ -8,17 +8,21 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 /** Shared narrow Shizuku binding for scrcpy, keyguard dismissal and phone media outputs. */
-internal class ShizukuScrcpy(private val service: CompanionService) {
+internal class ShizukuScrcpy(
+ context: Context, private val changed: () -> Unit, private val stopped: (String) -> Unit = {},
+ process: String = "scrcpy"
+) {
+ constructor(service: CompanionService) : this(service, { service.features.publish() }, { service.features.scrcpy.stop(it) })
  private val main = Handler(Looper.getMainLooper())
- private val args = Shizuku.UserServiceArgs(ComponentName(service, ScrcpyUserService::class.java))
-  .daemon(false).processNameSuffix("scrcpy").version(43)
+ private val args = Shizuku.UserServiceArgs(ComponentName(context, ScrcpyUserService::class.java))
+  .daemon(false).processNameSuffix(process).version(62).apply { if (process != "scrcpy") tag(process) }
  private var binding: ServiceConnection? = null
  private var pending: CompletableFuture<IScrcpyAccess>? = null
  @Volatile private var closed = false
  @Volatile private var remote: IScrcpyAccess? = null
- private val received = Shizuku.OnBinderReceivedListener { if (!closed) service.features.publish() }
- private val died = Shizuku.OnBinderDeadListener { disconnect(); service.features.scrcpy.stop("Shizuku stopped"); service.features.publish() }
- private val permission = Shizuku.OnRequestPermissionResultListener { _, _ -> if (!closed) service.features.publish() }
+ private val received = Shizuku.OnBinderReceivedListener { if (!closed) changed() }
+ private val died = Shizuku.OnBinderDeadListener { disconnect(); stopped("Shizuku stopped"); if (!closed) changed() }
+ private val permission = Shizuku.OnRequestPermissionResultListener { _, _ -> if (!closed) changed() }
  init {
   Shizuku.addBinderReceivedListener(received); Shizuku.addBinderDeadListener(died); Shizuku.addRequestPermissionResultListener(permission)
  }
@@ -26,7 +30,7 @@ internal class ShizukuScrcpy(private val service: CompanionService) {
  fun request() {
   check(Shizuku.pingBinder()) { "Start Shizuku, then allow Unity under Authorized applications" }
   check(Shizuku.getVersion() >= 13) { "Update Shizuku to version 13 or newer" }
-  if (!available()) Shizuku.requestPermission(7732) else service.features.publish()
+  if (!available()) Shizuku.requestPermission(7732) else changed()
  }
  fun access(): IScrcpyAccess {
   check(Looper.myLooper() != Looper.getMainLooper()) { "Shizuku connection must run off the UI thread" }
@@ -42,7 +46,7 @@ internal class ShizukuScrcpy(private val service: CompanionService) {
        if (closed || pending !== created || binder == null) return
        val access = IScrcpyAccess.Stub.asInterface(binder); remote = access; created.complete(access)
       }
-      override fun onServiceDisconnected(name: ComponentName?) { disconnect(); service.features.scrcpy.stop("Shizuku service disconnected") }
+      override fun onServiceDisconnected(name: ComponentName?) { disconnect(); stopped("Shizuku service disconnected"); if (!closed) changed() }
      }
      binding = connection
      runCatching { Shizuku.bindUserService(args, connection) }.onFailure { created.completeExceptionally(it); disconnect() }
@@ -50,7 +54,7 @@ internal class ShizukuScrcpy(private val service: CompanionService) {
    }
   }
   try { return future.get(10, TimeUnit.SECONDS) }
-  catch (error: Exception) { main.post { disconnect() }; throw IllegalStateException("Could not start Shizuku scrcpy service", error) }
+  catch (error: Exception) { main.post { disconnect() }; throw IllegalStateException("Could not start Unity’s Shizuku service", error) }
  }
  fun connected() = remote
  @Synchronized private fun disconnect() {

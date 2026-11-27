@@ -1,0 +1,61 @@
+{
+  "date": "2026-11-21",
+  "timezone": "Asia/Kolkata",
+  "android_version": "0.1.52",
+  "android_version_code": 53,
+  "tests": {
+    "android_full_suite": {
+      "tests": 189,
+      "failures": 0,
+      "errors": 0
+    },
+    "focused_sensor_suite": {
+      "tests": 8,
+      "failures": 0,
+      "errors": 0
+    },
+    "unique_android_tests_covered": 190,
+    "android_lint_errors": 0,
+    "android_lint_warnings": 32,
+    "linux_phone_input_integration": "passed",
+    "linux_native_input_ui": "passed"
+  },
+  "consent": {
+    "computer": "IdeaPad-Linux",
+    "camera_remembered": true,
+    "microphone_remembered": true,
+    "scope": "separate grants for the original request computer TLS pin and sensor",
+    "normal_android_permissions": "granted once through Android settings flow",
+    "revocation_and_other_peer_isolation": "covered by tests"
+  },
+  "laptop_camera": {
+    "kernel": "7.3.4-300.fc45.x86_64",
+    "driver": "v4l2loopback 0.15.4",
+    "device": "/dev/video3",
+    "name": "Unity Phone Camera",
+    "boot_setup_service": "unity-phone-camera.service enabled",
+    "native_ffmpeg_frames_decoded": 3,
+    "resolution": "1280x720"
+  },
+  "laptop_microphone": {
+    "name": "Unity Phone Microphone",
+    "native_parec_bytes_received": 284160,
+    "nonzero_samples": 142012,
+    "maximum_sample_magnitude": 3943
+  },
+  "physical_background_test": {
+    "phone": "Samsung SM-M356B",
+    "foreground_phone_app": "Samsung Launcher",
+    "camera_starts_without_dialog": 2,
+    "microphone_starts_without_dialog": 2,
+    "simultaneous_capture": "verified",
+    "service_sender": "authorized Shizuku shell; Android while-in-use eligibility SYSTEM_UID",
+    "recording_indicators_and_stop_notifications": "normal camera/microphone foreground services retained",
+    "audio_or_images_saved": false
+  },
+  "requirements": [
+    "Keep Shizuku running and Unity authorized for starts while the phone app is closed.",
+    "Sensor switches, normal Android permissions, remembered computer grant and an authenticated LAN connection must remain enabled."
+  ],
+  "cleanup": "Test streams stopped; Unity connection retained."
+}

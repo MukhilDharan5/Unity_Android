@@ -15,9 +15,11 @@ internal data class LanRoute(val network: Network? = null, val localAddress: Ine
 internal data class LocalInterfaceAddress(val address: InetAddress, val prefixLength: Int)
 
 /** Endpoints arrive only after the paired peer has passed pinned TLS and device proof. */
-internal class NetworkPaths {
+internal class NetworkPaths(context: Context? = null, private val computer: String = "") {
+ private val prefs = context?.getSharedPreferences("connection_paths", Context.MODE_PRIVATE)
  @Volatile private var learned: List<LanAddress> = emptyList()
- fun receive(data: JSONObject): Boolean {
+ init { prefs?.getString(computer, null)?.let { receive(JSONObject(it)) } }
+ @Synchronized fun receive(data: JSONObject): Boolean {
   require(data.optInt("version") == 1 && data.optString("origin") == "desktop") { "Invalid network update" }
   require(data.optBoolean("encrypted") && data.optString("tls") == "TLSv1.3") { "Encrypted Unity connection required" }
   val input = data.getJSONArray("lan_endpoints")
@@ -31,6 +33,7 @@ internal class NetworkPaths {
    LanAddress(host,port)
   }.distinct()
   if (values == learned) return false
+  if (prefs != null) check(prefs.edit().putString(computer, data.toString()).commit()) { "Could not save computer addresses" }
   learned = values; return true
  }
  fun candidates(host: String, port: Int): List<LanAddress> {
@@ -54,13 +57,19 @@ internal class NetworkPaths {
 }
 
 internal object LanNetwork {
+ fun activeVpn(context: Context): Network? {
+  val manager = context.getSystemService(ConnectivityManager::class.java)
+  return manager.activeNetwork?.takeIf { manager.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
+ }
+ fun isPresent(context: Context, network: Network?) = network != null && network in context.getSystemService(ConnectivityManager::class.java).allNetworks
+ fun hasLocalAddress(address: InetAddress) = localAddresses(emptySet()).any { it.address == address }
  fun select(context: Context, host: String): Network? = route(context,host).network
  fun route(context: Context, host: String): LanRoute = route(context,host,::localAddresses)
  internal fun route(context: Context, host: String, interfaces: (Set<String>) -> List<LocalInterfaceAddress>): LanRoute {
   val manager=context.getSystemService(ConnectivityManager::class.java)
   val active=manager.activeNetwork
   // Respect an existing VPN instead of quietly bypassing it to reach the LAN.
-  if (active!=null && manager.getNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN)==true) return LanRoute(active)
+  activeVpn(context)?.let { return LanRoute(it) }
   val networks=manager.allNetworks.filter { network -> manager.getNetworkCapabilities(network)?.let {
    !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) && (it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
     Build.VERSION.SDK_INT>=35 && it.hasCapability(NetworkCapabilities.NET_CAPABILITY_LOCAL_NETWORK))
@@ -100,6 +109,8 @@ internal object LanNetwork {
   } }
  }.getOrDefault(emptyList())
  internal fun endpoints(context: Context, addresses: List<LanAddress>): List<Pair<LanAddress,LanRoute>> {
-  return addresses.map { it to route(context,it.host) }.sortedByDescending { it.second.prefixLength }.take(12)
+  // IPv4 and IPv6 prefix lengths use different scales. Prefer directly
+  // reachable endpoints, then keep the desktop's address preference.
+  return addresses.map { it to route(context,it.host) }.sortedByDescending { it.second.prefixLength > 0 }
  }
 }

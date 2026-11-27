@@ -1,0 +1,9 @@
+{
+  "version": "0.1.60",
+  "app_count_cap": null,
+  "desktop_integration_five_concurrent_apps": "passed",
+  "android_admission_above_twenty_apps": "passed",
+  "apps_grid_fifth_app_launch": "passed",
+  "android_unit_tests": 17,
+  "android_lint": "passed"
+}

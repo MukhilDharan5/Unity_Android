@@ -1,3 +1,11 @@
+Companion 0.1.52 adds **Media → Allow this computer to start camera/microphone**. Grants are separate per sensor and pinned computer. Android sensor permissions are still required once; authorized Shizuku starts an ordinary foreground capture service while the phone app is closed. System recording indicators and Stop notifications remain visible. Revoke access with the same switch or forget the computer. An update receiver requests reconnection for saved connections; Android/OEM background restrictions can defer this. An explicit Disconnect prevents that restart.
+
+# Direct access to common settings
+
+Unity 0.1.49 has nine groups on its first page. Devices, Media, Screen sharing, Remote control, Notifications and calls, and General open directly, alongside Overview, Files and clipboard, and Features. Screen permissions and Shizuku setup are at the top of Screen sharing. Media contains playback, audio, camera and microphone access. Existing back gestures, unsaved drafts, pairing and appearance settings are retained.
+
+Remote control shows typing, touch and phone-screen readiness. The opt-in Remote keyboard and touch feature uses already-authorized Shizuku access when available, with keyboard/accessibility setup as alternatives. Shizuku input accepts only bounded text/tap/swipe commands, checks the app’s Binder identity, and validates coordinates before dispatch. Shell metacharacters remain literal argv text. Unicode or literal `%s` text requires the Unity keyboard and a focused field. Android can reject input on protected surfaces. Restart Shizuku after a non-root phone reboot.
+
 # Android companion interface
 
 Companion **0.1.31** compares every available media artwork source before selecting a cover, keeping the largest source and preserving better cached art during failures. Track-bound seeks from native desktop media controls are rejected if the phone has changed tracks. The corresponding Linux update adds per-session desktop MPRIS players and original-file gallery dragging; see [media validation](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/media-sync.md) and [gallery behavior](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/gallery.md).

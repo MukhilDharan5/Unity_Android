@@ -1,14 +1,16 @@
 <resources>
- <color name="unity_window">#FAFAFA</color>
+ <color name="unity_window">#F2F2F7</color>
  <color name="unity_surface">#FFFFFF</color>
- <color name="unity_sidebar">#F2F2F2</color>
- <color name="unity_text">#2E3436</color>
- <color name="unity_muted">#62676B</color>
- <color name="unity_border">#DDE0E2</color>
- <color name="unity_accent">#3584E4</color>
- <color name="unity_accent_text">#1C71D8</color>
- <color name="unity_accent_soft">#E5EFFA</color>
- <color name="unity_button">#EBEDF0</color>
+ <color name="unity_sidebar">#FAFAFC</color>
+ <color name="unity_text">#1C1C1E</color>
+ <color name="unity_muted">#68686F</color>
+ <color name="unity_border">#E0E0E6</color>
+ <color name="unity_accent">#176FD1</color>
+ <color name="unity_accent_text">#0967CE</color>
+ <color name="unity_accent_soft">#E5EFFD</color>
+ <color name="unity_button">#E8E8EE</color>
+ <color name="unity_switch">#34C759</color>
+ <color name="unity_chevron">#A9A9B1</color>
  <color name="unity_success">#187543</color>
  <color name="unity_success_soft">#E2F3E9</color>
  <color name="unity_destructive">#C01C28</color>

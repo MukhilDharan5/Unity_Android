@@ -42,6 +42,7 @@ class AdwaitaUi(private val context: Context) {
   text = value; textSize = size; setTextColor(if (secondary) muted else this@AdwaitaUi.text)
   if (bold) typeface = Typeface.create("sans-serif", Typeface.BOLD)
   includeFontPadding = false; setLineSpacing(dp(2).toFloat(), 1f)
+  paint.isAntiAlias = true; paint.isSubpixelText = true
  }
  fun icon(resource: Int, color: Int = muted, size: Int = 24) = ImageView(context).apply {
   setImageResource(resource); imageTintList = ColorStateList.valueOf(color)
@@ -54,35 +55,61 @@ class AdwaitaUi(private val context: Context) {
  }
  fun section(page: LinearLayout, title: String, description: String = ""): LinearLayout {
   val group = column().apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(24) } }
-  group.addView(label(title, 16f, true).apply { isAccessibilityHeading = true; setPadding(dp(4), 0, dp(4), dp(12)) })
-  if (description.isNotBlank()) group.addView(label(description, 14f, secondary = true).apply { setPadding(dp(4), 0, dp(4), dp(12)) })
-  val card = column().apply { background = shape(surface, 16, true); clipToOutline = true; elevation = dp(1).toFloat() }
-  group.addView(card); page.addView(group); return card
+  if (title.isNotBlank()) group.addView(label(title, 13f, secondary = true).apply {
+   isAccessibilityHeading = true; letterSpacing = .025f
+   setPadding(dp(16), 0, dp(16), dp(8))
+  })
+  val card = column().apply { background = shape(surface, 14); clipToOutline = true }
+  group.addView(card)
+  if (description.isNotBlank()) group.addView(label(description, 13f, secondary = true).apply {
+   setPadding(dp(16), dp(8), dp(16), 0)
+  })
+  page.addView(group); return card
  }
- fun addRow(card: LinearLayout, child: View) { if (card.childCount > 0) card.addView(divider()); card.addView(child) }
+ fun addRow(card: LinearLayout, child: View) {
+  if (card.childCount > 0) card.addView(divider().apply {
+   layoutParams = LinearLayout.LayoutParams(-1, maxOf(1, (context.resources.displayMetrics.density * .5f).toInt())).apply {
+    marginStart = dp(if (child is LinearLayout && child.getChildAt(0) is ImageView) 60 else 16)
+   }
+  })
+  card.addView(child)
+ }
+ private fun iconColor(resource: Int): Int = Color.parseColor(when (resource) {
+  R.drawable.ic_notification -> "#FF3B30"
+  R.drawable.ic_media -> "#E94773"
+  R.drawable.ic_photo, R.drawable.ic_features -> "#AF52DE"
+  R.drawable.ic_phone, R.drawable.ic_message, R.drawable.ic_shield, R.drawable.ic_check -> "#299D56"
+  R.drawable.ic_keyboard -> "#D67C17"
+  R.drawable.ic_link, R.drawable.ic_clipboard, R.drawable.ic_sharing -> "#1897AE"
+  R.drawable.ic_settings, R.drawable.ic_overview -> "#747480"
+  else -> "#2580E8"
+ })
  data class Row(val view: LinearLayout, val title: TextView, val subtitle: TextView)
  fun row(title: String, description: String, drawable: Int, suffix: View? = null, action: (() -> Unit)? = null): Row {
   val row = LinearLayout(context).apply {
    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-   setPadding(dp(16), dp(14), dp(16), dp(14)); minimumHeight = dp(72)
+   setPadding(dp(14), dp(12), dp(14), dp(12)); minimumHeight = dp(56)
   }
-  row.addView(icon(drawable).apply { layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(16) } })
-  val titleView = label(title)
+  row.addView(icon(drawable, Color.WHITE).apply {
+   background = shape(iconColor(drawable), 8); setPadding(dp(6), dp(6), dp(6), dp(6))
+   layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(14) }
+  })
+  val titleView = label(title, 17f)
   val descriptionView = label(description, 13f, secondary = true).apply {
-   visibility = if (description.isBlank()) View.GONE else View.VISIBLE; setPadding(0, dp(5), 0, 0)
+   visibility = if (description.isBlank()) View.GONE else View.VISIBLE; setPadding(0, dp(4), 0, 0)
   }
   row.addView(column().apply { addView(titleView); addView(descriptionView) }, LinearLayout.LayoutParams(0, -2, 1f))
   if (suffix != null) row.addView(suffix, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) })
-  else if (action != null) row.addView(icon(R.drawable.ic_chevron, size = 18).apply { layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(12) } })
+  else if (action != null) row.addView(icon(R.drawable.ic_chevron, color = context.getColor(R.color.unity_chevron), size = 16).apply { layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(10) } })
   if (action != null) { row.background = ripple(Color.TRANSPARENT, 0); row.isFocusable = true; row.setOnClickListener { action() } }
   return Row(row, titleView, descriptionView)
  }
  fun describe(row: Row, value: String) { row.subtitle.text = value; row.subtitle.visibility = if (value.isBlank()) View.GONE else View.VISIBLE }
  fun styleButton(button: Button, suggested: Boolean = false, destructive: Boolean = false) = button.apply {
-  isAllCaps = false; textSize = 15f; typeface = Typeface.create("sans-serif", Typeface.BOLD)
+  isAllCaps = false; textSize = 16f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
   setSingleLine(false); ellipsize = null
   val color = if (destructive) this@AdwaitaUi.destructive else accent
-  setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(muted, if (suggested || destructive) Color.WHITE else this@AdwaitaUi.text)))
+  setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(muted, if (suggested || destructive) Color.WHITE else accentText)))
   backgroundTintList = null; stateListAnimator = null; elevation = 0f
   background = StateListDrawable().apply {
    addState(intArrayOf(-android.R.attr.state_enabled), shape(context.getColor(R.color.unity_button)))
@@ -133,10 +160,10 @@ class AdwaitaUi(private val context: Context) {
  fun dialog(destructive: Boolean = false) = AdwaitaDialogBuilder(context, this, destructive)
  fun toggle(checked: Boolean, title: String, changed: (Boolean) -> Unit) = Switch(context).apply {
   isChecked = checked; showText = false; switchMinWidth = dp(48); minimumHeight = dp(48)
-  thumbDrawable = shape(Color.WHITE, 20).apply { setSize(dp(24), dp(24)); setStroke(dp(1), border) }
-  trackDrawable = shape(border, 20).apply { setSize(dp(48), dp(28)) }
-  contentDescription = title; thumbTintList = ColorStateList.valueOf(Color.WHITE)
-  trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(accent, border))
+  thumbDrawable = shape(Color.WHITE, 20).apply { setSize(dp(26), dp(26)); setStroke(1, border) }
+  trackDrawable = shape(border, 20).apply { setSize(dp(50), dp(30)) }
+  contentDescription = title; thumbTintList = null; splitTrack = false
+  trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(context.getColor(R.color.unity_switch), border))
   setOnCheckedChangeListener { _, value -> changed(value) }
  }
  fun field(card: LinearLayout, title: String, value: String, id: Int, input: Int = InputType.TYPE_CLASS_TEXT): EditText {
@@ -154,7 +181,7 @@ class AdwaitaUi(private val context: Context) {
   val item = LinearLayout(context).apply {
    this.id = id; orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
    gravity = if (wide) Gravity.CENTER_VERTICAL else Gravity.CENTER
-   minimumHeight = dp(if (wide || compactActions) 56 else 72); setPadding(dp(8), dp(10), dp(8), dp(10))
+   minimumHeight = dp(if (wide || compactActions) 56 else 60); setPadding(dp(8), dp(6), dp(8), dp(6))
    isFocusable = true; contentDescription = title; setOnClickListener { action() }
   }
   item.addView(icon(drawable).apply { layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { if (wide) marginEnd = dp(12) else bottomMargin = dp(5) } })
@@ -165,7 +192,8 @@ class AdwaitaUi(private val context: Context) {
   return item
  }
  fun select(item: LinearLayout, selected: Boolean) {
-  item.isSelected = selected; item.background = ripple(if (selected) accentSoft else Color.TRANSPARENT)
+  item.isSelected = selected
+  item.background = ripple(if (selected && item.orientation == LinearLayout.HORIZONTAL) accentSoft else Color.TRANSPARENT)
   (item.getChildAt(0) as ImageView).imageTintList = ColorStateList.valueOf(if (selected) accentText else muted)
   (item.getChildAt(1) as TextView).setTextColor(if (selected) accentText else muted)
  }

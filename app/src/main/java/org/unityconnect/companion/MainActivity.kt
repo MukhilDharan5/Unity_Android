@@ -18,9 +18,14 @@ import org.json.JSONObject
 class MainActivity : AdwaitaActivity() {
  private enum class Page(val title: String, val icon: Int, val navId: Int, val pageId: Int) {
   OVERVIEW("Overview", R.drawable.ic_overview, R.id.nav_overview, R.id.page_overview),
-  SHARING("Sharing", R.drawable.ic_sharing, R.id.nav_sharing, R.id.page_sharing),
+  SHARING("Files and clipboard", R.drawable.ic_sharing, R.id.nav_sharing, R.id.page_sharing),
+  DEVICES("Devices", R.drawable.ic_computer, R.id.nav_devices, R.id.page_devices),
+  MEDIA("Media", R.drawable.ic_media, R.id.nav_media, R.id.page_media),
+  SCREENS("Screen sharing", R.drawable.ic_computer, R.id.nav_screens, R.id.page_screens),
+  REMOTE("Remote control", R.drawable.ic_keyboard, R.id.nav_remote, R.id.page_remote),
+  NOTIFICATIONS("Notifications and calls", R.drawable.ic_notification, R.id.nav_notifications, R.id.page_notifications),
   FEATURES("Features", R.drawable.ic_features, R.id.nav_features, R.id.page_features),
-  SETTINGS("Settings", R.drawable.ic_settings, R.id.nav_settings, R.id.page_settings)
+  SETTINGS("General", R.drawable.ic_settings, R.id.nav_settings, R.id.page_settings)
  }
  private lateinit var networkPrivacyRow: AdwaitaUi.Row
  private lateinit var networkConnectionRow: AdwaitaUi.Row
@@ -29,6 +34,7 @@ class MainActivity : AdwaitaActivity() {
  private val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
  private val pending by lazy { getSharedPreferences("pending", MODE_PRIVATE) }
  private lateinit var ui: AdwaitaUi
+ private lateinit var devicesPage: DevicesPage
  private lateinit var host: EditText
  private lateinit var computerName: EditText
  private lateinit var bluetoothAddress: EditText
@@ -39,8 +45,9 @@ class MainActivity : AdwaitaActivity() {
  private lateinit var fingerprint: EditText
  private lateinit var url: EditText
  private lateinit var excluded: EditText
- private lateinit var content: FrameLayout
- private lateinit var headerTitle: TextView
+ private lateinit var content: SectionNavigator
+ private lateinit var navigation: ScrollView
+ private var wide = false
  private lateinit var connectionTitle: TextView
  private lateinit var connectionDetail: TextView
  private lateinit var connectionBadge: TextView
@@ -57,67 +64,135 @@ class MainActivity : AdwaitaActivity() {
  private lateinit var photoPermission: AdwaitaUi.Row
  private lateinit var dndPermission: AdwaitaUi.Row
  private lateinit var transferRow: AdwaitaUi.Row
- private val pages = linkedMapOf<Page, ScrollView>()
+ private val pages = linkedMapOf<Page, View>()
  private val nav = linkedMapOf<Page, LinearLayout>()
  private val connectedControls = mutableListOf<Pair<View, String>>()
  private val featureRows = linkedMapOf<String, Pair<AdwaitaUi.Row, String>>()
  private val featureSwitches = mutableMapOf<String, Switch>()
  private var resumed = false
+ private val inputTrustRows = linkedMapOf<String, Pair<AdwaitaUi.Row, Switch>>()
+ private var updatingInputTrust = false
+ private var pendingInputTrust: Pair<String, String>? = null
  private lateinit var screenStatus: AdwaitaUi.Row
- private var selected = Page.OVERVIEW
+ private lateinit var remoteAccess: AdwaitaUi.Row
+ private var selected: Page? = null
  private val stateChanged: () -> Unit = { refreshState() }
  private val preferencesChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> runOnUiThread { if (!isDestroyed) refreshState() } }
 
  override fun onCreate(saved: Bundle?) {
   super.onCreate(saved)
   ui = AdwaitaUi(this)
-  selected = runCatching { Page.valueOf(saved?.getString("page") ?: "OVERVIEW") }.getOrDefault(Page.OVERVIEW)
   val root = ui.column().apply { id = R.id.unity_root; setBackgroundColor(ui.window) }
-  setContentView(root); applyInsets(root); buildHeader(root)
-  val wide = resources.configuration.screenWidthDp / resources.configuration.fontScale >= 720
+  setContentView(root); applyInsets(root)
+  wide = resources.configuration.screenWidthDp / resources.configuration.fontScale >= 720
   val body = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
   root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
-  if (wide) buildNavigation(body, true)
-  content = FrameLayout(this); body.addView(content, LinearLayout.LayoutParams(0, -1, 1f))
+  content = SectionNavigator(this)
+  navigation = buildNavigation()
+  if (wide) body.addView(navigation, LinearLayout.LayoutParams(ui.dp(280), -1))
+  else content.addView(navigation, FrameLayout.LayoutParams(-1, -1))
+  body.addView(content, LinearLayout.LayoutParams(0, -1, 1f))
   transportMode = saved?.getString("transport") ?: prefs.getString("transport", "both").orEmpty()
-  buildOverview(); buildSharing(saved); buildFeatures(); buildSettings(saved)
-  if (!wide) { root.addView(ui.divider()); buildNavigation(root, false) }
-  select(selected); refreshState()
+  buildOverview(); buildSharing(saved); buildDevices(); buildFeatures(); buildSettings(saved)
+  content.onScreenChanged = { screen ->
+   selected = pages.entries.firstOrNull { it.value === screen }?.key
+   nav.forEach { (page, view) ->
+    view.isSelected = page == selected
+    view.background = ui.ripple(if (wide && page == selected) ui.accentSoft else android.graphics.Color.TRANSPARENT, 0)
+   }
+   devicesPage.show(resumed && selected == Page.DEVICES)
+  }
+  if (wide) {
+   val page = Page.entries.firstOrNull { it.name == saved?.getString("page") } ?: Page.OVERVIEW
+   content.restore(listOf(pages.getValue(page)))
+  } else {
+   val names = saved?.getStringArrayList("sections") ?: listOfNotNull("ROOT", saved?.getString("page"))
+   val restored = names.mapNotNull { name -> if (name == "ROOT") navigation else Page.entries.firstOrNull { it.name == name }?.let { pages[it] } }
+   content.restore(listOf(navigation) + restored.filter { it !== navigation })
+  }
+  refreshState()
   if (saved == null || intent?.getStringExtra("phone_action")=="authentication") handleIntent(intent)
  }
- private fun buildHeader(root: LinearLayout) {
-  val header = FrameLayout(this).apply { minimumHeight = ui.dp(64); setBackgroundColor(ui.surface) }
-  header.addView(ImageView(this).apply { setImageResource(R.drawable.ic_unity); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO },
-   FrameLayout.LayoutParams(ui.dp(32), ui.dp(32), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = ui.dp(20) })
-  headerTitle = ui.label("Overview", 17f, true).apply { gravity = Gravity.CENTER; isAccessibilityHeading = true }
-  header.addView(headerTitle, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply { leftMargin = ui.dp(64); rightMargin = ui.dp(64); topMargin = ui.dp(18); bottomMargin = ui.dp(18) })
-  root.addView(header); root.addView(ui.divider())
- }
- private fun buildNavigation(parent: LinearLayout, wide: Boolean) {
-  val panel = ui.column().apply { setBackgroundColor(ui.sidebar) }
-  val items = LinearLayout(this).apply { orientation = if (wide) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL; setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6)) }
+ private fun buildNavigation(): ScrollView {
+  val column = ClampedColumn(this).apply { setPadding(ui.dp(16), ui.dp(24), ui.dp(16), ui.dp(24)) }
+  column.addView(ui.label(getString(R.string.app_name), 34f, true).apply {
+   isAccessibilityHeading = true; letterSpacing = -.025f
+   setPadding(ui.dp(2), ui.dp(8), ui.dp(2), ui.dp(28))
+  })
+  val descriptions = mapOf(
+   Page.OVERVIEW to "Connection status and quick actions",
+   Page.SHARING to "Files, clipboard and web links",
+   Page.MEDIA to "Players, volume, audio, camera and microphone",
+   Page.SCREENS to "Share, control and extend either screen",
+   Page.REMOTE to "Remote input, locking and fingerprint setup",
+   Page.NOTIFICATIONS to "Notifications, messages and Unity Phone",
+   Page.DEVICES to "Computers, headphones and accessories",
+   Page.FEATURES to "Sharing permissions and connectivity",
+   Page.SETTINGS to "Pairing, appearance and privacy"
+  )
+  val list = ui.section(column, "")
   Page.entries.forEach { page ->
-   val item = ui.navItem(page.title, page.icon, page.navId, wide) { select(page) }; nav[page] = item
-   items.addView(item, if (wide) LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(4) } else LinearLayout.LayoutParams(0, -2, 1f))
+   val item = ui.row(page.title, descriptions.getValue(page), page.icon, action = { select(page) })
+   item.view.id = page.navId
+   nav[page] = item.view
+   ui.addRow(list, item.view)
   }
-  panel.addView(items)
-  if (wide) {
-   panel.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
-   panel.addView(ui.label("Local. Private. Connected.", 12f, secondary = true).apply { setPadding(ui.dp(20), ui.dp(20), ui.dp(20), ui.dp(20)) })
-   parent.addView(panel, LinearLayout.LayoutParams(ui.dp(232), -1)); parent.addView(ui.divider().apply { layoutParams = LinearLayout.LayoutParams(ui.dp(1), -1) })
-  } else parent.addView(panel, LinearLayout.LayoutParams(-1, -2))
+  return ScrollView(this).apply {
+   id = R.id.page_sections
+   isFillViewport = true; isHorizontalScrollBarEnabled = false
+   setBackgroundColor(ui.window)
+   addView(FrameLayout(this@MainActivity).apply {
+    addView(column, FrameLayout.LayoutParams(-1, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+   })
+  }
  }
  private fun page(page: Page): LinearLayout {
-  val column = ClampedColumn(this).apply { setPadding(ui.dp(20), ui.dp(24), ui.dp(20), ui.dp(8)) }
+  val screen = ui.column().apply { id = page.pageId; setBackgroundColor(ui.window); visibility = View.GONE }
+  val header = FrameLayout(this).apply { minimumHeight = ui.dp(52) }
+  if (!wide) header.addView(ui.iconButton(R.drawable.ic_back, "Back") { content.goBack() }.apply {
+   id = R.id.section_back
+   background = ui.ripple(android.graphics.Color.TRANSPARENT)
+   imageTintList = android.content.res.ColorStateList.valueOf(ui.accentText)
+  }, FrameLayout.LayoutParams(ui.dp(48), ui.dp(48), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = ui.dp(4) })
+  val title = ui.label("", 17f, true).apply { gravity = Gravity.CENTER; isAccessibilityHeading = true }
+  header.addView(title, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply { leftMargin = ui.dp(60); rightMargin = ui.dp(60) })
+  screen.addView(header)
+  val column = ClampedColumn(this).apply { setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(8)) }
+  column.addView(ui.label(page.title, 32f, true).apply {
+   isAccessibilityHeading = true; letterSpacing = -.025f
+   setPadding(ui.dp(2), ui.dp(4), ui.dp(2), ui.dp(24))
+  })
   val clamp = FrameLayout(this).apply { addView(column, FrameLayout.LayoutParams(-1, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL)) }
-  val scroll = ScrollView(this).apply { id = page.pageId; isFillViewport = true; isHorizontalScrollBarEnabled = false; addView(clamp, ViewGroup.LayoutParams(-1, -2)); visibility = View.GONE }
-  pages[page] = scroll; content.addView(scroll, FrameLayout.LayoutParams(-1, -1)); return column
+  val scroll = ScrollView(this).apply {
+   isFillViewport = true; isHorizontalScrollBarEnabled = false
+   addView(clamp, ViewGroup.LayoutParams(-1, -2))
+   setOnScrollChangeListener { _, _, y, _, _ -> title.text = if (y > ui.dp(60)) page.title else "" }
+  }
+  screen.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+  pages[page] = screen
+  content.addView(screen, FrameLayout.LayoutParams(-1, -1))
+  return column
  }
  private fun select(page: Page) {
-  if (selected != page) getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(content.windowToken, 0)
-  selected = page; headerTitle.text = page.title
-  pages.forEach { (key, view) -> view.visibility = if (key == page) View.VISIBLE else View.GONE }
-  nav.forEach { (key, view) -> ui.select(view, key == page) }
+  if (selected == page) return
+  getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(content.windowToken, 0)
+  val screen = pages.getValue(page)
+  if (wide) content.restore(listOf(screen)) else content.push(screen)
+ }
+ @Suppress("DEPRECATION")
+ override fun onBackPressed() {
+  if (!content.goBack()) super.onBackPressed()
+ }
+ private fun buildDevices() {
+  val page = page(Page.DEVICES)
+  devicesPage = DevicesPage(this, ui, page,
+   requestBluetooth = { requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 49) },
+   requestScan = { requestPermissions(arrayOf(PhoneBluetooth.scanPermission()), 50) })
+  val sharing = ui.section(page, "Device sharing")
+  feature(sharing, "peripherals", "Connected devices", "Exchange device lists with compatible paired computers. Headset settings open on this phone.", R.drawable.ic_link, R.id.feature_peripherals)
+  feature(sharing, "peripheral_control", "Allow paired computers to control Bluetooth",
+   "With Connected devices on, paired computers can connect accessories and change headset permissions on this phone.",
+   R.drawable.ic_shield)
  }
  private fun safe(action: () -> Unit) { try { action() } catch (e: Exception) { message(e.message ?: "Action unavailable") } }
  private fun message(value: String) { runOnUiThread { if (!isDestroyed) Toast.makeText(this, value, Toast.LENGTH_LONG).show() } }
@@ -128,19 +203,17 @@ class MainActivity : AdwaitaActivity() {
  }
  private fun buildOverview() {
   val page = page(Page.OVERVIEW)
-  val hero = ui.column().apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(28)) }
-  hero.addView(FrameLayout(this).apply {
-   background = ui.shape(ui.accentSoft, 22); addView(ui.icon(R.drawable.ic_computer, ui.accentText, 40), FrameLayout.LayoutParams(ui.dp(40), ui.dp(40), Gravity.CENTER))
-  }, LinearLayout.LayoutParams(ui.dp(80), ui.dp(80)).apply { bottomMargin = ui.dp(16) })
-  connectionTitle = ui.label("Not connected", 24f, true).apply { id = R.id.connection_title; gravity = Gravity.CENTER; isAccessibilityHeading = true }
-  connectionDetail = ui.label("", 14f, secondary = true).apply { id = R.id.connection_detail; gravity = Gravity.CENTER; setPadding(0, ui.dp(10), 0, ui.dp(16)); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
-  connectionBadge = ui.label("", 12f, true).apply { setPadding(ui.dp(12), ui.dp(7), ui.dp(12), ui.dp(7)) }
-  hero.addView(connectionTitle); hero.addView(connectionDetail); hero.addView(connectionBadge, LinearLayout.LayoutParams(-2, -2)); page.addView(hero)
-  val computer = ui.section(page, "Your computer")
-  computerRow = action(computer, "Add your computer", "Pair once. Stay connected locally.", R.drawable.ic_computer) { select(Page.SETTINGS) }
+  val computer = ui.section(page, "Connection")
+  val connection = ui.row("Not connected", "", R.drawable.ic_link)
+  connectionTitle = connection.title.apply { id = R.id.connection_title; isAccessibilityHeading = true }
+  connectionDetail = connection.subtitle.apply { id = R.id.connection_detail; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+  connectionBadge = ui.label("", 12f, true).apply { setPadding(ui.dp(9), ui.dp(5), ui.dp(9), ui.dp(5)) }
+  (connectionTitle.parent as LinearLayout).addView(connectionBadge, LinearLayout.LayoutParams(-2, -2).apply { topMargin = ui.dp(8) })
+  ui.addRow(computer, connection.view)
+  computerRow = action(computer, "Add your computer", "", R.drawable.ic_computer) { select(Page.SETTINGS) }
   val buttons = LinearLayout(this).apply { orientation = if (ui.compactActions) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL; setPadding(0, 0, 0, ui.dp(24)) }
   connectButton = ui.button("Connect", true) { safe { connect() } }.apply { id = R.id.connect_button }
-  disconnectButton = ui.button("Disconnect") { safe { stopService(Intent(this, CompanionService::class.java)); refreshState() } }.apply { id = R.id.disconnect_button }
+  disconnectButton = ui.button("Disconnect") { safe { prefs.edit().putBoolean("connection_wanted", false).apply(); stopService(Intent(this, CompanionService::class.java)); refreshState() } }.apply { id = R.id.disconnect_button }
   buttons.addView(connectButton, LinearLayout.LayoutParams(if (ui.compactActions) -1 else 0, -2, if (ui.compactActions) 0f else 1f))
   buttons.addView(disconnectButton, LinearLayout.LayoutParams(if (ui.compactActions) -1 else 0, -2, if (ui.compactActions) 0f else 1f).apply { if (ui.compactActions) topMargin = ui.dp(10) else marginStart = ui.dp(12) })
   page.addView(buttons)
@@ -150,18 +223,24 @@ class MainActivity : AdwaitaActivity() {
   action(quick, "Automatic clipboard sync", "Clipboard text syncs without send or receive buttons.", R.drawable.ic_clipboard) { select(Page.SHARING) }
   action(quick, "Lock computer", "Lock your paired computer’s current session.", R.drawable.ic_shield, R.id.lock_computer_button, "lock") { desktopRequest("lock", "lock") }
   action(quick, "Permissions and features", "Choose what your computer can access.", R.drawable.ic_shield) { select(Page.FEATURES) }
-  page.addView(ui.label("Your connection keeps running when you leave this screen.", 13f, secondary = true).apply { gravity = Gravity.CENTER; setPadding(ui.dp(8), 0, ui.dp(8), ui.dp(20)) })
  }
  private fun buildSharing(saved: Bundle?) {
-  val page = page(Page.SHARING)
-  val screens = ui.section(page, "Screen sharing", "Your computer can use scrcpy through Shizuku when enabled in Features. Other capture modes ask for approval.")
+  val screenPage = page(Page.SCREENS)
+  val screenAccess = ui.section(screenPage, "Screen access", "Enable sharing here. Start Shizuku and allow Unity for phone control; desktop sharing uses your computer’s approval.")
+  feature(screenAccess, "screen", "Screen sharing", "Share and view screens in either direction, with capture approval each time.", R.drawable.ic_computer, R.id.feature_screen)
+  feature(screenAccess, "scrcpy", "Phone screen and control (scrcpy)", "Use Shizuku and upstream scrcpy for phone video, keyboard, mouse and touchpad control.", R.drawable.ic_computer)
+  feature(screenAccess, "apps", "Phone apps", "Show launcher apps on your computer and open them in a separate phone virtual display using scrcpy.", R.drawable.ic_computer)
+  action(screenAccess, "Allow Shizuku screen control", "Start Shizuku, then allow Unity to share and control this phone.", R.drawable.ic_shield) { CompanionService.instance?.features?.privileged?.request() ?: error("Connect first") }
+  action(screenAccess, "Open Shizuku", "Start its wireless debugging service after a phone restart.", R.drawable.ic_shield, R.id.open_shizuku) { openShizuku() }
+  val screens = ui.section(screenPage, "Screen sharing", "Share and control either screen. Set up access below; capture approval stays on the device being shared.")
   action(screens, "Share phone screen", "Open scrcpy on your computer with keyboard, mouse and touchpad control.", R.drawable.ic_computer, R.id.share_phone_screen, "scrcpy") { desktopRequest("scrcpy", "start", JSONObject().put("control", true)) }
   action(screens, "Share phone screen with Android approval", "Compatibility mode for a computer without scrcpy support.", R.drawable.ic_computer, feature = "screen") { desktopRequest("screen", "start", JSONObject().put("source", "phone")) }
   action(screens, "View and control computer screen", "Approve a screen and keyboard/mouse access on your computer. Touch to click; use the keyboard icon to type.", R.drawable.ic_computer, R.id.view_computer_screen, "screen") { desktopRequest("screen", "start", JSONObject().put("source", "desktop").put("control", true)) }
   action(screens, "Use phone as extended display", "Keep the laptop screen on and use this phone as a second monitor. Move windows between displays with your computer’s mouse or keyboard.", R.drawable.ic_computer, R.id.view_computer_extended_display, "screen") { desktopRequest("screen", "start", JSONObject().put("source", "desktop").put("control", true).put("extend_display", true)) }
   action(screens, "Use phone as main display", "Make this phone the computer’s primary display and disable the laptop panel. The previous display layout returns when sharing stops.", R.drawable.ic_computer, R.id.view_computer_display_off, "screen") { desktopRequest("screen", "start", JSONObject().put("source", "desktop").put("control", true).put("blank_display", true)) }
   action(screens, "Stop screen sharing", "End capture and close the encrypted stream.", R.drawable.ic_shield, R.id.stop_screen_share) { CompanionService.instance?.let { it.features.screen.stopRemote(); it.features.scrcpy.stop() } }
-  screenStatus = ui.row("No screen share", "Enable Screen sharing in Features, then connect.", R.drawable.ic_computer); ui.addRow(screens, screenStatus.view)
+  screenStatus = ui.row("No screen share", "Enable Screen sharing under Screen access, then connect.", R.drawable.ic_computer); ui.addRow(screens, screenStatus.view)
+  val page = page(Page.SHARING)
   val files = ui.section(page, "Files", "Files travel directly between your phone and computer.")
   action(files, "Send a file", "Choose a file to send. Received files are saved in Downloads/Unity.", R.drawable.ic_file, R.id.send_file_button, "files") { pickFile() }
   transferRow = ui.row("No transfer in progress", "Original files are sent only when you choose them.", R.drawable.ic_sharing); ui.addRow(files, transferRow.view)
@@ -186,10 +265,16 @@ class MainActivity : AdwaitaActivity() {
   }
  }
  private fun buildFeatures() {
-  val page = page(Page.FEATURES)
-  page.addView(ui.label("Choose what to share", 24f, true).apply { isAccessibilityHeading = true; setPadding(ui.dp(4), 0, ui.dp(4), ui.dp(10)) })
-  page.addView(ui.label("Clipboard sync starts on. Choose other features to share and review any Android permissions.", 14f, secondary = true).apply { setPadding(ui.dp(4), 0, ui.dp(4), ui.dp(24)) })
+  var page = page(Page.NOTIFICATIONS)
   val notifications = ui.section(page, "Notifications")
+  feature(notifications, Continuity.ID, "App continuity", "Offer to continue the active app on your paired computer or phone when the source device locks.", R.drawable.ic_computer)
+  action(notifications, "Usage access for app continuity", "Allow Unity to identify the last app when your phone locks.", R.drawable.ic_shield) {
+   settings(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+  }
+  action(notifications, "App continuity alerts", "Allow the phone to show Continue and Cancel.", R.drawable.ic_notification) {
+   if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS) && !prefs.getBoolean("notification_permission_requested", false)) requestNotificationPermission()
+   else startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+  }
   feature(notifications, "notifications", "Notification mirroring", "Show phone notifications on your computer.", R.drawable.ic_notification)
   feature(notifications, "notification_actions", "Replies and actions", "Allow supported replies and notification actions.", R.drawable.ic_message)
   receivedNotificationPermission = action(notifications, "Received file, link and text alerts", "Tap to allow notifications or change their settings.", R.drawable.ic_notification, R.id.received_notification_settings) {
@@ -219,6 +304,14 @@ class MainActivity : AdwaitaActivity() {
    val intent = packageManager.getLaunchIntentForPackage("org.unityconnect.messages")
    if (intent == null) message("Install Unity Messages first") else startActivity(intent)
   }
+  page = page(Page.FEATURES)
+  val featurePage = page
+  val health = ui.section(page, "Unity WellBeing")
+  feature(health, "wellbeing", "Screen time", "Share per-app foreground usage with Unity WellBeing on your paired computer.", R.drawable.ic_computer)
+  action(health, "Usage access for screen time", "Allow Android usage records to be read. Screen time sharing is a separate switch above.", R.drawable.ic_shield) {
+   startActivity(Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS))
+  }
+  feature(health, "health", "Health data", "Read existing provider records shared by Unity Health directly with your paired computer.", R.drawable.ic_shield)
   val sharing = ui.section(page, "Files and photos")
   feature(sharing, "files", "File transfers", "Send and receive files over your local network.", R.drawable.ic_file)
   feature(sharing, "photos", "Photos and videos", "Share photo/video thumbnails and selected originals.", R.drawable.ic_photo)
@@ -228,11 +321,30 @@ class MainActivity : AdwaitaActivity() {
   val clipboard = ui.section(page, "Clipboard and links")
   feature(clipboard, "clipboard", "Clipboard", "Automatically sync text with your paired computer.", R.drawable.ic_clipboard)
   feature(clipboard, "urls", "Web pages", "Share links with explicit open actions.", R.drawable.ic_link, sensitive = false)
-  val media = ui.section(page, "Media")
+  page = page(Page.MEDIA)
+  val media = ui.section(page, "Playback and audio")
+  action(media, "Open media players", "Choose and control a laptop or phone player.", R.drawable.ic_media) { startActivity(Intent(this, MediaActivity::class.java)) }
   feature(media, "media", "Media and sound controls", "Share track details, playback controls and device volume.", R.drawable.ic_media)
   feature(media, "audio", "Phone and laptop audio", "Stream sound in either direction over Wi-Fi or Bluetooth. Choose direction and connection on the computer’s Media page; phone capture asks for approval each time.", R.drawable.ic_media, R.id.feature_audio)
-  action(media, "Open media players", "Choose and control a laptop or phone player.", R.drawable.ic_media) { startActivity(Intent(this, MediaActivity::class.java)) }
   action(media, "Media access", "Uses notification access for active media sessions.", R.drawable.ic_shield) { settings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }
+  feature(media, "camera", "Phone camera", "Use this phone as a selectable computer webcam over Wi-Fi. Choose remembered access below to allow automatic starts.", R.drawable.ic_computer)
+  feature(media, "microphone", "Phone microphone", "Use the physical phone microphone as a selectable computer input over Wi-Fi. Choose remembered access below to allow automatic starts.", R.drawable.ic_media)
+  val inputs = ui.section(page, "Phone camera and microphone", "Select Unity Phone Camera or Unity Phone Microphone in your computer’s apps. Remembered access applies only to the selected paired computer. Start Shizuku for automatic starts while Unity is closed. Wi-Fi / LAN required.")
+  for ((id, title) in listOf("camera" to "camera", "microphone" to "microphone")) {
+   val trust = ui.toggle(false, "Allow this computer to start $title") { checked -> if (!updatingInputTrust) safe { setInputTrust(id, checked) } }
+   trust.id = if (id == "camera") R.id.remember_camera else R.id.remember_microphone
+   val trustRow = ui.row("Allow this computer to start $title", "", R.drawable.ic_shield, trust)
+   inputTrustRows[id] = trustRow to trust; ui.addRow(inputs, trustRow.view)
+   action(inputs, "Approve phone $title sharing", "Review the computer’s pending request on this phone.", R.drawable.ic_shield) {
+    val module = CompanionService.instance?.features?.let { if (id == "camera") it.camera else it.microphone }
+    val request = module?.pendingId() ?: error("Start Phone $title from the computer’s Media page first")
+    startActivity(Intent(this, PhoneInputConsentActivity::class.java).putExtra("feature", id).putExtra("request_id", request))
+   }
+   action(inputs, "Stop phone $title", "End sharing with other computer apps.", R.drawable.ic_shield) {
+    CompanionService.instance?.features?.let { if (id == "camera") it.camera.stop() else it.microphone.stop() }
+   }
+  }
+  page = page(Page.REMOTE)
   val remote = ui.section(page, "Remote control")
   feature(remote, "authentication", "Laptop fingerprint approval", "Approve laptop login and sudo with a fresh phone fingerprint. Requires one-time administrator enrollment; your laptop password stays available.", R.drawable.ic_shield, R.id.feature_authentication)
   authenticationSetup = action(remote, "Set up fingerprint approval", "Create and export your credential for laptop enrollment.", R.drawable.ic_shield, R.id.open_authentication) {
@@ -241,17 +353,21 @@ class MainActivity : AdwaitaActivity() {
   }
   feature(remote, "lock", "Remote device locking", "Lock your computer here, or let your computer lock this phone.", R.drawable.ic_shield, R.id.feature_lock)
   action(remote, "Activate phone locking", "Android grants only the screen-lock policy. You can remove it in device-admin settings.", R.drawable.ic_shield, R.id.activate_phone_lock) { startActivity(DeviceLock.activation(this)) }
-  feature(remote, "screen", "Screen sharing", "Share and view screens in either direction, with capture approval each time.", R.drawable.ic_computer, R.id.feature_screen)
-  feature(remote, "scrcpy", "Phone screen and control (scrcpy)", "Use Shizuku and upstream scrcpy for phone video, keyboard, mouse and touchpad control.", R.drawable.ic_computer)
-  action(remote, "Allow Shizuku screen control", "Start Shizuku, then allow Unity to share and control this phone.", R.drawable.ic_shield) { CompanionService.instance?.features?.privileged?.request() ?: error("Connect first") }
   feature(remote, "unlock", "Wake and unlock phone", "Allow your paired computer to wake this phone and attempt dismissal using your saved credential.", R.drawable.ic_shield)
-  feature(remote, "remote_input", "Remote keyboard and touch", "Requires your explicit keyboard or accessibility setup.", R.drawable.ic_keyboard)
+  feature(remote, "remote_input", "Remote keyboard and touch", "Use approved Shizuku access for typing and touch, or set up Unity keyboard and remote touch below.", R.drawable.ic_keyboard)
+  feature(remote, "shell", "Custom shell scripts", "Allow your paired computers to run Android sh scripts. App mode uses Unity’s permissions. Shizuku mode uses its approved shell access.", R.drawable.ic_computer)
+  action(remote, "Allow Shizuku shell access", "Start Shizuku and allow Unity to run shell commands with its shell permissions.", R.drawable.ic_shield) { CompanionService.instance?.features?.privileged?.request() ?: error("Connect first") }
   feature(remote, "find", "Find phone", "Allow your computer to ring this phone.", R.drawable.ic_phone, sensitive = false)
   feature(remote, "ringer", "Ringer and Do Not Disturb", "Allow supported sound-mode changes.", R.drawable.ic_notification, sensitive = false)
   dndPermission = action(remote, "Do Not Disturb access", "Review policy access in Android settings.", R.drawable.ic_shield) { settings(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS) }
+  remoteAccess = ui.row("Remote input setup", "Connect to check keyboard, touch and Shizuku access.", R.drawable.ic_keyboard)
+  remoteAccess.view.id = R.id.remote_access_status; ui.addRow(remote, remoteAccess.view)
+  action(remote, "Allow Shizuku remote input", "Start Shizuku, then allow Unity to type and send touch gestures.", R.drawable.ic_shield) { CompanionService.instance?.features?.privileged?.request() ?: error("Connect first") }
+  action(remote, "Open Shizuku", "Start the service after a phone restart, then allow Unity in Screen sharing.", R.drawable.ic_shield) { openShizuku() }
   action(remote, "Enable Unity keyboard", "Enable the keyboard in Android settings.", R.drawable.ic_keyboard) { settings(Settings.ACTION_INPUT_METHOD_SETTINGS) }
   action(remote, "Select keyboard", "Unity must be selected for remote typing.", R.drawable.ic_keyboard) { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
   action(remote, "Remote touch access", "Review Unity’s accessibility service.", R.drawable.ic_shield) { settings(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
+  page = featurePage
   val network = ui.section(page, "Internet sharing")
   feature(network, "hotspot", "Sharing requests", "Computer requests open a review prompt on your phone.", R.drawable.ic_wifi, sensitive = false)
   action(network, "Internet sharing settings", "You choose whether to enable tethering.", R.drawable.ic_wifi) { settings(Settings.ACTION_WIRELESS_SETTINGS) }
@@ -289,6 +405,27 @@ class MainActivity : AdwaitaActivity() {
    }
   }
  }
+ private fun setInputTrust(kind: String, allowed: Boolean) {
+  val computer = Computers(this).all().firstOrNull { it.fingerprint == Computers(this).selected() }
+   ?: error("Pair and select a computer first")
+  if (!allowed) {
+   PhoneInputTrust(this).set(kind, computer.fingerprint, false)
+   CompanionService.instance?.features?.publish(); refreshState(); return
+  }
+  ui.dialog().setTitle("Remember $kind access for ${computer.name}?")
+   .setMessage("This paired computer can start this phone’s $kind without another approval prompt. Android’s indicator and a Stop sharing notification remain visible. Turn this switch off to revoke access. Other computers still need approval.")
+   .setPositiveButton("Allow this computer") { _, _ ->
+    val permission = if (kind == "camera") Manifest.permission.CAMERA else Manifest.permission.RECORD_AUDIO
+    if (granted(permission)) rememberInputTrust(kind, computer.fingerprint)
+    else { pendingInputTrust = kind to computer.fingerprint; requestPermissions(arrayOf(permission), if (kind == "camera") 71 else 72) }
+   }.setNegativeButton("Cancel") { _, _ -> refreshState() }.setOnCancelListener { refreshState() }.show()
+ }
+ private fun rememberInputTrust(kind: String, pin: String) {
+  if (Computers(this).all().none { it.fingerprint == pin }) { refreshState(); return }
+  PhoneInputTrust(this).set(kind, pin, true)
+  prefs.edit().putBoolean("enable.$kind", true).apply()
+  CompanionService.instance?.features?.publish(); refreshState()
+ }
  private fun samsungRoutinesSetup() {
   ui.dialog().setTitle("Set up Samsung Routines").setMessage(SamsungRoutines.setup(this)).setPositiveButton("OK", null).show()
  }
@@ -302,10 +439,7 @@ class MainActivity : AdwaitaActivity() {
  private fun buildSettings(saved: Bundle?) {
   val page = page(Page.SETTINGS)
   val remembered = ui.section(page, "Saved computers", "Linux and Windows keep separate pairings and reconnect together. Select a computer for outgoing actions.")
-  savedComputers = ui.column(); remembered.addView(savedComputers)
-  action(remembered, "Add another computer", "Enter its address and verified fingerprint below. Existing pairings stay saved.", R.drawable.ic_computer) {
-   computerName.setText(""); host.setText(""); bluetoothAddress.setText(""); fingerprint.setText(""); port.setText("17161"); transportMode="both"; refreshConnectionFields(); computerName.requestFocus()
-  }
+  savedComputers = remembered
   val connection = ui.section(page, "Computer connection", "Keep Bluetooth and Wi-Fi / LAN connected together. Controls use Bluetooth; files and streams use Wi-Fi / LAN. Compare the full TLS fingerprint shown on your computer before pairing.")
   computerName=ui.field(connection,"Computer name",saved?.getString("computer_name") ?: Computers(this).all().firstOrNull { it.fingerprint==Computers(this).selected() }?.name.orEmpty(),R.id.computer_name).apply { hint="Linux or Windows"; setSingleLine(); filters=arrayOf(android.text.InputFilter.LengthFilter(128)) }
   transportRow = action(connection, "Connection method", "", R.drawable.ic_link, R.id.connection_method) {
@@ -342,6 +476,8 @@ class MainActivity : AdwaitaActivity() {
  private fun refreshState() {
   if (!::host.isInitialized) return
   val service = CompanionService.instance; val state = service?.uiState ?: ConnectionState.disconnected; val ready = service?.connection?.selectedReady == true
+  devicesPage.refreshLaptop()
+  devicesPage.renderPhone()
   savedComputers.removeAllViews()
   Computers(this).all().forEach { computer ->
    val selected=computer.fingerprint==Computers(this).selected()
@@ -351,11 +487,16 @@ class MainActivity : AdwaitaActivity() {
      Computers(this).select(computer); loadComputerFields(); service?.connection?.selectionChanged(); refreshState()
     }).view)
   }
+  action(savedComputers, "Add another computer", "Enter its address and verified fingerprint below. Existing pairings stay saved.", R.drawable.ic_computer) {
+   computerName.setText(""); host.setText(""); bluetoothAddress.setText(""); fingerprint.setText(""); port.setText("17161"); transportMode="both"; refreshConnectionFields(); computerName.requestFocus()
+  }
   val transfer = service?.transferState ?: TransferState()
   val authenticationPending=service?.features?.authentication?.requestId()!=null
   authenticationSetup.title.text=if (authenticationPending) "Review fingerprint request" else "Set up fingerprint approval"
   ui.describe(authenticationSetup,if (authenticationPending) "A laptop request is waiting. Review it before approving." else "Create and export your credential for laptop enrollment.")
-  connectionTitle.text = state.title; connectionDetail.text = state.detail
+  connectionTitle.text = state.title
+  connectionDetail.text = state.detail
+  connectionDetail.visibility = if (state.detail.isBlank()) View.GONE else View.VISIBLE
   val network = service?.networkPrivacy?.current()
   networkPrivacyRow.title.text = when (network?.privacy) { "public" -> "Public/shared Wi-Fi"; "private" -> "Private Wi-Fi · confirmed by you"; "unknown" -> "Review current Wi-Fi"; else -> "Wi-Fi is not connected" }
   ui.describe(networkPrivacyRow, network?.reason ?: "All Wi-Fi and Bluetooth device data is encrypted. No plaintext discovery broadcasts.")
@@ -396,12 +537,26 @@ class MainActivity : AdwaitaActivity() {
    val (row, description) = value; val toggle = featureSwitches.getValue(id); val enabled = prefs.getBoolean("enable.$id", id == "clipboard" || id !in sensitive)
    if (toggle.isChecked != enabled) toggle.isChecked = enabled
    val capability = service?.features?.modules?.get(id)?.capability()
-   val summary = when { !enabled -> null; id == "audio" && service?.features?.audio?.capturing() == true -> "Sending phone audio · approval required before capture"; id == "audio" && service?.features?.audio?.playing == true -> "Playing laptop audio"; id == "audio" && service?.features?.audio?.lastError?.isNotBlank() == true -> service.features.audio.lastError; capability != null && capability.optString("status") == "available" -> "Ready"; capability != null -> capability.optString("reason"); else -> permissionHint(id, listener) ?: "Ready to connect" }
+   val summary = when { !enabled -> null; id == Continuity.ID && !Continuity.hasUsageAccess(this) -> "Allow Usage access to send phone apps"; id == "audio" && service?.features?.audio?.capturing() == true -> "Sending phone audio · approval required before capture"; id == "audio" && service?.features?.audio?.playing == true -> "Playing laptop audio"; id == "audio" && service?.features?.audio?.lastError?.isNotBlank() == true -> service.features.audio.lastError; capability != null && capability.optString("status") == "available" -> "Ready"; capability != null -> capability.optString("reason"); else -> permissionHint(id, listener) ?: "Ready to connect" }
    ui.describe(row, if (summary == null) description else "$description\n$summary")
   }
+  updatingInputTrust = true
+  val inputComputer = Computers(this).all().firstOrNull { it.fingerprint == Computers(this).selected() }
+  inputTrustRows.forEach { (kind, controls) ->
+   val (row, toggle) = controls
+   toggle.isEnabled = inputComputer != null
+   toggle.isChecked = inputComputer?.let { PhoneInputTrust(this).allowed(kind, it.fingerprint) } == true
+   ui.describe(row, if (inputComputer == null) "Pair and select a computer first." else
+    "${inputComputer.name} · " + if (toggle.isChecked) "Starts without asking again. Turn off to revoke access." else "Ask on this phone for each session.")
+  }
+  updatingInputTrust = false
+  val keyboard = UnityKeyboard.instance != null
+  val touch = UnityAccessibility.instance != null
+  val privileged = service?.features?.privileged?.available() == true
+  ui.describe(remoteAccess, "Typing: ${if (keyboard || privileged) "ready" else "select Unity keyboard or allow Shizuku"} · Touch: ${if (touch || privileged) "ready" else "allow remote touch or Shizuku"} · Phone screen: ${if (privileged) "ready" else "start Shizuku and allow Unity"}")
   val screen = service?.features?.screen
   screenStatus.title.text = when { service?.features?.scrcpy?.active() == true -> "Sharing phone screen with scrcpy"; screen?.active() == true -> if (screen.source() == "phone") "Sharing phone screen" else "Viewing computer screen"; screen?.lastError?.isNotBlank() == true -> "Screen sharing ended"; else -> "No screen share" }
-  ui.describe(screenStatus, screen?.lastError?.ifBlank { null } ?: if (service?.features?.scrcpy?.active() == true) "Your paired computer can view this phone. Tap Stop screen sharing to end." else if (screen?.active() == true) "${screen.state.replaceFirstChar { it.uppercase() }} · Tap Stop screen sharing to end." else "Enable Screen sharing in Features, then connect.")
+  ui.describe(screenStatus, screen?.lastError?.ifBlank { null } ?: if (service?.features?.scrcpy?.active() == true) "Your paired computer can view this phone. Tap Stop screen sharing to end." else if (screen?.active() == true) "${screen.state.replaceFirstChar { it.uppercase() }} · Tap Stop screen sharing to end." else "Enable Screen sharing under Screen access, then connect.")
   if (resumed && !isFinishing) { screen?.presentPending(this); service?.features?.audio?.presentPending(this); reviewNetworkPrivacy() }
   transferRow.title.text = transfer.title
   ui.describe(transferRow, if (transfer.busy) "Keep the local connection available until the transfer finishes." else if (transfer.failed) "Check your connection and try again." else "Original files are sent only when you choose them.")
@@ -520,6 +675,11 @@ class MainActivity : AdwaitaActivity() {
   if (Build.VERSION.SDK_INT >= 34) permissions.add(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
   requestPermissions(permissions.toTypedArray(), 3)
  }
+ private fun openShizuku() {
+  val launch = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+  if (launch != null) startActivity(launch)
+  else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/download/")))
+ }
  private fun settings(action: String) { startActivity(Intent(action)) }
  private fun chooseFolder() { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), 10) }
  private fun pickFile() { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), 11) }
@@ -562,6 +722,11 @@ class MainActivity : AdwaitaActivity() {
  override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); handleIntent(intent) }
  override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
   super.onRequestPermissionsResult(code, permissions, results)
+  if (code == 71 || code == 72) {
+   val pendingTrust = pendingInputTrust; pendingInputTrust = null
+   if (pendingTrust != null && results.firstOrNull() == PackageManager.PERMISSION_GRANTED) rememberInputTrust(pendingTrust.first, pendingTrust.second)
+   else { message("Allow ${if (code == 71) "camera" else "microphone"} access in Android settings before remembering this computer"); refreshState() }
+  }
   if (code==48) {
    val remembered=CompanionService.instance?.networkPrivacy?.current()?.remembered==true
    message(if(remembered) "Wi-Fi choice saved" else "Wi-Fi name access is needed to remember this network. Your choice still applies to this connection.")
@@ -572,10 +737,10 @@ class MainActivity : AdwaitaActivity() {
     connect(skipBluetoothPermission = true); message("Wi-Fi / LAN can connect. Allow Nearby devices to also connect Bluetooth.")
    } else message("Nearby devices permission is needed to connect over Bluetooth")
   }
-  CompanionService.instance?.features?.publish(); refreshState()
+  CompanionService.instance?.features?.publish(); refreshState(); devicesPage.refresh()
  }
  override fun onSaveInstanceState(out: Bundle) {
-  out.putString("computer_name",computerName.text.toString()); out.putString("transport", transportMode); out.putString("bluetooth_address", bluetoothAddress.text.toString()); out.putString("page", selected.name); listOf("host" to host, "port" to port, "fingerprint" to fingerprint, "url" to url, "excluded" to excluded).forEach { (key, field) -> out.putString(key, field.text.toString()) }; super.onSaveInstanceState(out)
+  out.putString("computer_name",computerName.text.toString()); out.putString("transport", transportMode); out.putString("bluetooth_address", bluetoothAddress.text.toString()); out.putString("page", selected?.name ?: "ROOT"); out.putStringArrayList("sections", ArrayList(content.screens.map { screen -> pages.entries.firstOrNull { it.value === screen }?.key?.name ?: "ROOT" })); listOf("host" to host, "port" to port, "fingerprint" to fingerprint, "url" to url, "excluded" to excluded).forEach { (key, field) -> out.putString(key, field.text.toString()) }; super.onSaveInstanceState(out)
  }
  override fun onStart() {
   super.onStart(); CompanionEvents.observe(stateChanged)
@@ -585,7 +750,8 @@ class MainActivity : AdwaitaActivity() {
   CompanionEvents.remove(stateChanged)
   prefs.unregisterOnSharedPreferenceChangeListener(preferencesChanged); pending.unregisterOnSharedPreferenceChangeListener(preferencesChanged); super.onStop()
  }
- override fun onPause() { resumed = false; super.onPause() }
- override fun onResume() { super.onResume(); resumed = true; CompanionService.instance?.features?.publish(); refreshState() }
- companion object { private val sensitive = setOf("notifications", "notification_actions", "sms", "call_notifications", "clipboard", "files", "photos", "browsing", "media", "audio", "remote_input", "lock", "screen", "scrcpy", "unlock", "authentication", "samsung_routines", "phone_connectivity") }
+ override fun onPause() { resumed = false; devicesPage.show(false); super.onPause() }
+ override fun onResume() { super.onResume(); resumed = true; CompanionService.instance?.features?.publish(); devicesPage.show(selected == Page.DEVICES); refreshState() }
+ override fun onDestroy() { devicesPage.close(); super.onDestroy() }
+ companion object { private val sensitive = setOf("notifications", "notification_actions", "sms", "call_notifications", "clipboard", "files", "photos", "browsing", "media", "audio", "camera", "microphone", "remote_input", "lock", "screen", "scrcpy", "apps", "unlock", "authentication", "samsung_routines", "phone_connectivity", "peripherals", "peripheral_control", "shell", "health", "wellbeing", Continuity.ID) }
 }

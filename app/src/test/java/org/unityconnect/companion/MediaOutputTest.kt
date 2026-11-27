@@ -17,7 +17,7 @@ class MediaOutputTest {
  @Test fun shellPackageContextsKeepANonNullApplicationContext() {
   val app=RuntimeEnvironment.getApplication()
   val base=object : android.content.ContextWrapper(app) { override fun getApplicationContext(): android.content.Context? = null }
-  val wrapped=mediaApplicationContext(base)
+  val wrapped=systemApplicationContext(base)
   assertSame(wrapped,wrapped.applicationContext); assertEquals(app.packageName,wrapped.packageName)
  }
 

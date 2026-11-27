@@ -8,7 +8,6 @@ import javax.crypto.spec.SecretKeySpec
 
 object Protocol {
  const val MAX_FRAME = 512 * 1024
- const val MAX_FILE = 64L * 1024 * 1024
  fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
  fun unhex(s: String): ByteArray {
   require(s.length % 2 == 0 && s.all { it in "0123456789abcdef" }) { "Invalid hexadecimal value" }

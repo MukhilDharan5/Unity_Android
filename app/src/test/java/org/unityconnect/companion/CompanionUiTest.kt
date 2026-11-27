@@ -48,6 +48,7 @@ class CompanionUiTest {
   val height = (activity.resources.configuration.screenHeightDp * metrics.density).toInt()
   root(activity).measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
   root(activity).layout(0, 0, width, height)
+  shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300))
  }
  private fun capture(activity: MainActivity, name: String) {
   layout(activity)
@@ -65,6 +66,7 @@ class CompanionUiTest {
  }
  @Test fun lightPagesHaveRealEmptyStatesAndNoEnabledRemoteActions() {
   val activity = open()
+  capture(activity, "home-groups-light")
   assertEquals("Not connected", activity.findViewById<TextView>(R.id.connection_title).text.toString())
   assertFalse(activity.findViewById<View>(R.id.send_file_button).isEnabled)
   assertNull(activity.findViewById<View>(R.id.send_clipboard_button))
@@ -77,10 +79,15 @@ class CompanionUiTest {
   assertFalse(activity.findViewById<View>(R.id.share_phone_screen).isEnabled)
   assertFalse(activity.findViewById<View>(R.id.view_computer_screen).isEnabled)
   assertFalse(activity.findViewById<View>(R.id.view_computer_extended_display).isEnabled)
-  listOf("overview" to R.id.nav_overview, "sharing" to R.id.nav_sharing, "features" to R.id.nav_features, "settings" to R.id.nav_settings).forEach { (name, id) ->
+  listOf("overview" to R.id.nav_overview, "sharing" to R.id.nav_sharing, "devices" to R.id.nav_devices,
+   "media" to R.id.nav_media, "screens" to R.id.nav_screens, "remote" to R.id.nav_remote, "notifications" to R.id.nav_notifications,
+   "features" to R.id.nav_features, "settings" to R.id.nav_settings).forEach { (name, id) ->
    activity.findViewById<View>(id).performClick(); capture(activity, "$name-light")
    assertTrue(activity.findViewById<View>(id).isSelected)
   }
+  val deviceLabels = texts(activity.findViewById(R.id.page_devices)).map { it.text.toString() }
+  assertTrue(deviceLabels.indexOf("Laptop") in 0 until deviceLabels.indexOfFirst { it.startsWith("Phone · ") })
+  assertFalse(activity.findViewById<Switch>(R.id.feature_peripherals).isChecked)
  }
  @Test fun darkStyleAndTabletNavigationRenderNatively() {
   val activity = open("w1024dp-h800dp-night-xhdpi")
@@ -91,7 +98,7 @@ class CompanionUiTest {
  @Test fun explicitDarkAppearanceOverridesLightSystemAndRendersOnPhone() {
   RuntimeEnvironment.getApplication().getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putString("appearance", "dark").commit()
   val activity = open()
-  assertEquals(Color.rgb(36, 36, 36), AdwaitaUi(activity).window)
+  assertEquals(Color.BLACK, AdwaitaUi(activity).window)
   capture(activity, "overview-dark")
  }
  @Test fun smallScreenAndLargeFontsDoNotClipControlsOrTextHorizontally() {

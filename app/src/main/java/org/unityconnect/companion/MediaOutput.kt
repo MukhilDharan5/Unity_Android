@@ -13,7 +13,7 @@ import java.util.concurrent.Executor
 
 /** Package contexts in shell processes have no Application object. MediaRouter2
  * retains applicationContext, so keep this correctly attributed context alive. */
-internal fun mediaApplicationContext(base: Context): Context = object : android.content.ContextWrapper(base) {
+internal fun systemApplicationContext(base: Context): Context = object : android.content.ContextWrapper(base) {
  override fun getApplicationContext(): Context = this
 }
 
@@ -30,7 +30,7 @@ internal interface MediaOutputAccess {
 @android.annotation.TargetApi(31)
 @android.annotation.SuppressLint("MissingPermission") // Shell user service holds media routing permissions, verified below.
 internal class SystemMediaOutput(context: Context) : MediaOutputAccess {
- private val shell = mediaApplicationContext(context.createPackageContext("com.android.shell", 0))
+ private val shell = systemApplicationContext(context.createPackageContext("com.android.shell", 0))
  private val audio = shell.getSystemService(AudioManager::class.java)
  init {
   check(android.os.Process.myUid() in listOf(0,2000)) { "Media routing requires the Shizuku shell service" }

@@ -64,3 +64,7 @@ Companion 0.1.25 fixes campus/shared LAN addresses, IPv6 listening, encrypted Bl
 Companion 0.1.26 adds hardware-backed per-use strong-biometric signing, the laptop-authentication review activity, signed public credential export and dedicated paired-session auth messages. Install the matching Linux PAM module and run [administrator enrollment](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/phone-authentication.md) before using sudo/login approvals.
 
 Companion 0.1.33 adds [automatic clipboard sync](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/clipboard-sync.md), default-on sharing, immediate incoming writes, change listeners, focus/unlock/reconnect refresh and echo suppression. Background outgoing reads use an authorized Shizuku 13+ user service without replacing the selected keyboard. Tests cover privileged callback routing, stale callback rejection, unchanged keyboard selection, shell attribution and Android user selection. Real Shizuku permission and clipboard delivery still require a physical device.
+
+The phone bundles scrcpy 5.0.1 with the Android 17 desktop backport. See
+[server provenance and reproducible rebuild](../third_party/scrcpy/README.md).
+The normal app build verifies this asset’s SHA-256 before packaging.

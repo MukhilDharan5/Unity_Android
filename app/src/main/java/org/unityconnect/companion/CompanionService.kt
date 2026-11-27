@@ -39,10 +39,12 @@ class CompanionService : Service() {
    if (intent.action==PhoneConnectivity.HOTSPOT_STATE_CHANGED && ::connection.isInitialized) {
     connection.networkChanged(); uiChanged(); return
    }
-   if (::features.isInitialized && ::connection.isInitialized && connection.ready) {
+   if (::features.isInitialized && ::connection.isInitialized) {
     when (intent.action) {
-     Intent.ACTION_BATTERY_CHANGED -> features.battery.publish(intent)
-     Intent.ACTION_USER_PRESENT, Intent.ACTION_USER_UNLOCKED -> features.clipboard.publish()
+     Intent.ACTION_SCREEN_OFF -> features.continuity.screenOff()
+     Intent.ACTION_SCREEN_ON -> features.continuity.screenOn()
+     Intent.ACTION_BATTERY_CHANGED -> if (connection.ready) features.battery.publish(intent)
+     Intent.ACTION_USER_PRESENT, Intent.ACTION_USER_UNLOCKED -> if (connection.ready) features.clipboard.publish()
     }
    }
   }
@@ -61,7 +63,7 @@ class CompanionService : Service() {
   }
   override fun onLost(network: Network) {
    if (defaultNetwork == network) defaultNetwork = null
-   if (::connection.isInitialized) connection.networkChanged(network,lost=true)
+   if (::connection.isInitialized) connection.networkChanged(network, lost = true, defaultOnly = true)
    uiChanged()
    if (::features.isInitialized) runCatching { features.network.publish() }
   }
@@ -96,6 +98,7 @@ class CompanionService : Service() {
   val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED).apply {
    addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
    addAction(Intent.ACTION_USER_PRESENT); addAction(Intent.ACTION_USER_UNLOCKED)
+   addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON)
    addAction(PhoneConnectivity.HOTSPOT_STATE_CHANGED)
   }
   if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, RECEIVER_EXPORTED) else registerReceiver(receiver, filter)
@@ -106,6 +109,7 @@ class CompanionService : Service() {
    .addCapability(NetworkCapabilities.NET_CAPABILITY_LOCAL_NETWORK).build(),hotspotNetworkCallback)
  }
  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+  getSharedPreferences("settings", 0).edit().putBoolean("connection_wanted", true).apply()
   if (intent?.action == "stop") { stopSelf(); return START_NOT_STICKY }
   if (intent?.action == "stop_scrcpy") { features.scrcpy.stop(); return START_STICKY }
   if (intent?.action == "stop_audio") { features.audio.stopRemote(); return START_STICKY }
@@ -171,9 +175,12 @@ class CompanionService : Service() {
    try {
     val feature = message.getString("feature"); val action = message.getString("action"); val data = message.getJSONObject("data")
     val module = features.modules[feature] ?: error("Unsupported feature")
+    if (feature == "shell" && action == "run" || feature == "peripherals" && action in Peripherals.controlActions) {
+     check(connection.commandLive(id)) { "The computer that requested Bluetooth control disconnected" }
+    }
     val cap = module.capability()
-    check((feature in listOf("audio", "screen", "scrcpy") && action == "stop") || cap.getString("status") in listOf("available", "user_action_required")) { cap.getString("reason") }
-    if (feature in listOf("audio", "screen", "scrcpy") && action == "start") require(data.getString("request_id") == id)
+    check((feature == "shell" && action == "cancel" || feature in listOf("audio", "screen", "scrcpy", "camera", "microphone") && action == "stop") || cap.getString("status") in listOf("available", "user_action_required")) { cap.getString("reason") }
+    if (feature in listOf("audio", "screen", "scrcpy", "camera", "microphone") && action == "start") require(data.getString("request_id") == id)
     val response = module.command(action, data)
     if (response != null) result(id, true, response)
    } catch (e: Exception) { result(id, false, error = e.message ?: "Phone operation failed") }
@@ -192,7 +199,8 @@ class CompanionService : Service() {
  }
  override fun onBind(intent: Intent?) = null
  override fun onDestroy() {
-  instance = null; connection.stop(); features.disconnected(); features.callControl.close(); features.clipboard.close(); features.privileged.close(); features.media.close(); features.desktopMedia.close(); features.sms.close(); commands.shutdownNow(); transfers.shutdownNow()
+  features.health.close()
+  instance = null; connection.stop(); features.disconnected(); features.callControl.close(); features.clipboard.close(); features.peripherals.close(); features.privileged.close(); features.media.close(); features.desktopMedia.close(); features.sms.close(); features.continuity.close(); commands.shutdownNow(); transfers.shutdownNow()
   uiState = ConnectionState.disconnected; uiChanged()
   unregisterReceiver(receiver); getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
   getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(localNetworkCallback)

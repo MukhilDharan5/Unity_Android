@@ -1,9 +1,23 @@
 # Unity Android
 
+Unity **0.1.63** adds saved connection recovery details and acknowledged updates over Bluetooth or Wi-Fi. Install the matching Linux daemon for automatic address, port, Bluetooth adapter and authenticated TLS certificate updates. See [connection recovery](../Unity_Linux/docs/connection-recovery.md) for behavior and trust limits.
+
+Companion **0.1.60** removes the concurrent-app count limit for independent phone app windows. Each owns a separate scrcpy/Shizuku session, and closing one leaves the others running. The matching Linux app uses native phone icons, window names and desktop identities.
+
+Companion **0.1.58** hides Android’s on-screen keyboard for Unity virtual app windows, Android desktop and Samsung DeX. Type using the laptop keyboard; the policy is confined to each temporary virtual display.
+
+Companion **0.1.57** adds separate Android desktop and Samsung DeX (experimental) choices, native scrcpy flex-display resizing and a session-scoped phone desktop launcher with app search, icons, a recent-app dock and freeform windows on supported phones. Use **Open desktop** from the matching Unity Linux Overview or Apps page. Phone apps and Shizuku access are required. Every desktop session forces per-display freeform mode 5. On Android 17+, the bundled server includes the [upstream desktop-display fix](third_party/scrcpy/README.md) for native window controls.
+
+Companion **0.1.53** adds **Phone apps** under Screen sharing → Screen access. With the matching Unity Linux update, the desktop **Apps** tab lists launcher apps and opens the selected app in its own scrcpy virtual display. Enable Phone apps, scrcpy and Shizuku access; automatic unlocking uses the existing Wake and unlock phone permission and desktop keyring setup. The laptop can keep the phone’s physical screen off while the virtual display runs.
+
 Part of [Unity](https://github.com/MukhilDharan5/Unity). This is an independent repository. See [repository scope and dependencies](docs/repository.md) and the [Core / Basic / Advanced definitions](https://github.com/MukhilDharan5/Unity/blob/main/README.md#unity-core-basic-and-advanced). The current sources are combined builds; separate tier builds are not implemented.
 
 
-The current application is **Unity 0.1.42** (`org.unityconnect.companion`), with no Preview name or package suffix. The build scripts default to the original package and publish `dist/Unity-0.1.42-debug.apk`. Unity Phone owns all calling; Unity relays its data and events between your paired computers. Install **Unity Phone 1.0.1** for the approved original-package signer. [Phone setup](docs/phone-relay.md).
+The current application is **Unity 0.1.52** (`org.unityconnect.companion`), with no Preview name or package suffix. The build scripts default to the original package and publish `dist/Unity-0.1.52-debug.apk`. Unity Phone owns all calling; Unity relays its data and events between your paired computers. Install **Unity Phone 1.0.1** for the approved original-package signer. [Phone setup](docs/phone-relay.md).
+
+Unity 0.1.52 adds separate remembered camera/microphone permissions for each pinned computer. Enable them once in Media; authorized Shizuku starts the normal Android sensor foreground service when Unity is closed, with Android permission checks, indicators and a Stop notification retained. Revocation, unpairing and connection loss stop capture.
+
+Unity 0.1.49 puts nine groups directly on the first page: Overview, Files and clipboard, Devices, Media, Screen sharing, Remote control, Notifications and calls, Features, and General. Media and screen permissions sit with their actions. Remote keyboard and touch can use approved Shizuku access without changing the phone keyboard or accessibility settings. Standard text and bounded taps/swipes use fixed Android input commands; Unicode and literal `%s` text use the Unity keyboard with a focused text field. Start Shizuku again after reboot and allow Unity; each feature retains its own opt-in.
 
 The original historical signing key is unavailable. At the user's direction, this original-package build uses the retained persistent development key (public SHA-256 `cea4fb2b54c411ddacdd609b57ccb33207796fa5e104dce62628334d38bb7b57`). Its private copy lives outside the repository at `~/.local/share/unity-build/signing/unity.keystore`. It cannot update an existing original installation signed by the older `7d8b…e19c` key in place. Existing Android installations and their data have been left untouched. Preview/Preview Next remain optional build variants, with their existing identities.
 
@@ -44,6 +58,8 @@ Preview **0.1.25** fixes campus/public Wi-Fi: private address refresh over Bluet
 ![Android companion interface](docs/images/android-ui.png)
 
 The image contains real Android widget renders from UI tests. The phone was not paired in these captures.
+
+The dedicated **Unity Gallery** Linux app uses the companion’s lightweight paginated photo/video listing and selected-item metadata API. Available EXIF/video/MediaStore information is read only when opening an item. The Linux daemon stores viewing originals temporarily; Download persists and Copy uses temporary clipboard storage. Enable photo/video access and File transfer, and update Linux and Android together. See [gallery behavior](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/gallery.md).
 
 ## Build
 
@@ -95,3 +111,5 @@ Companion **0.1.23** adds a landscape/portrait Rotate button and sensor rotation
 Companion **0.1.24** adds **Sharing → Use phone as extended display**. With the matching Linux update, the phone is a second monitor to the right of the desktop while the laptop display stays active. Landscape/portrait rotation remains available. See [extended-display setup](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/screen-and-lock.md#phone-as-an-extended-display).
 
 Companion **0.1.33** adds [automatic clipboard text sync](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/clipboard-sync.md). Received text is applied immediately. For sending from other apps without changing keyboards, start Shizuku and allow Unity under **Sharing → Background clipboard access**. Non-root Shizuku must be restarted after a phone reboot.
+
+Enable **Features → Media → Phone camera / Phone microphone** to share sensors as native Linux laptop input devices. Start from Linux Media, approve on the phone, then select **Unity Phone Camera** or **Unity Phone Microphone** in other laptop apps. Sharing continues with Unity’s window closed. See [setup and validation limits](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/phone-inputs.md).

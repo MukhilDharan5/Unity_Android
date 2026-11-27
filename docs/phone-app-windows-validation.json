@@ -1,0 +1,27 @@
+{
+  "version": "0.1.59",
+  "concurrent_real_app_windows": 2,
+  "windows": [
+    {
+      "package": "com.android.settings",
+      "title": "Settings",
+      "app_id": "org.unityconnect.PhoneApp.c2f9792599d9d4efcddf9001",
+      "icon_sha256": "8f0dfcf6e023c29e335497fee2de22011fa9af1187c48e78ee2cb9b192c6812b"
+    },
+    {
+      "package": "com.sec.android.app.popupcalculator",
+      "title": "Calculator",
+      "app_id": "org.unityconnect.PhoneApp.b4233c9d83dcb884e6ff9dbc",
+      "icon_sha256": "f7844e3b3558a86ca92b7e87074e948807a6b0860307d547237cd96d0bc2aff1"
+    }
+  ],
+  "individual_close_preserved_other_session": true,
+  "final_session_count": 2,
+  "android_tests": 17,
+  "desktop_bridge_tests": 7,
+  "tls_multi_window_integration": "passed",
+  "apps_grid_ui": "passed",
+  "clippy": "passed",
+  "lint_errors": 0,
+  "ime_policy": "hide on all virtual app and desktop displays"
+}

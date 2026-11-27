@@ -1,0 +1,38 @@
+{
+  "version": "0.1.57",
+  "server_sha256": "bd5bddb41d7519374d63530e23a7bf428edd76fd7a0ac9bc4670524babcc181e",
+  "android_unit_tests": 16,
+  "desktop_bridge_tests": 6,
+  "lint_errors": 0,
+  "samsung": {
+    "automatic_windowing_mode": "freeform",
+    "android17_content_mode_switch": true,
+    "caption_controls_visually_verified": [
+      "minimize",
+      "maximize",
+      "fullscreen",
+      "close"
+    ],
+    "resized_app_bounds": [
+      500,
+      140,
+      1300,
+      740
+    ]
+  },
+  "android_desktop": {
+    "automatic_windowing_mode": "freeform",
+    "android17_content_mode_switch": true,
+    "app_launch_mode": "freeform"
+  },
+  "final_session": {
+    "app": null,
+    "control": true,
+    "desktop": true,
+    "desktop_mode": "samsung_dex",
+    "resizable": true,
+    "screen_off": true,
+    "session_id": "3ca9f36fe7e641bd9bdf5c5050581dd3",
+    "state": "streaming"
+  }
+}
