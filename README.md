@@ -1,6 +1,6 @@
 # Unity Android
 
-Unity **0.1.63** adds saved connection recovery details and acknowledged updates over Bluetooth or Wi-Fi. Install the matching Linux daemon for automatic address, port, Bluetooth adapter and authenticated TLS certificate updates. See [connection recovery](../Unity_Linux/docs/connection-recovery.md) for behavior and trust limits.
+Unity **0.1.63** adds saved connection recovery details and acknowledged updates over Bluetooth or Wi-Fi. Install the matching Linux daemon for automatic address, port, Bluetooth adapter and authenticated TLS certificate updates. See [connection recovery](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/connection-recovery.md) for behavior and trust limits.
 
 Companion **0.1.60** removes the concurrent-app count limit for independent phone app windows. Each owns a separate scrcpy/Shizuku session, and closing one leaves the others running. The matching Linux app uses native phone icons, window names and desktop identities.
 
@@ -13,7 +13,7 @@ Companion **0.1.53** adds **Phone apps** under Screen sharing → Screen access.
 Part of [Unity](https://github.com/MukhilDharan5/Unity). This is an independent repository. See [repository scope and dependencies](docs/repository.md) and the [Core / Basic / Advanced definitions](https://github.com/MukhilDharan5/Unity/blob/main/README.md#unity-core-basic-and-advanced). The current sources are combined builds; separate tier builds are not implemented.
 
 
-The current application is **Unity 0.1.52** (`org.unityconnect.companion`), with no Preview name or package suffix. The build scripts default to the original package and publish `dist/Unity-0.1.52-debug.apk`. Unity Phone owns all calling; Unity relays its data and events between your paired computers. Install **Unity Phone 1.0.1** for the approved original-package signer. [Phone setup](docs/phone-relay.md).
+The current application is **Unity 0.1.63** (`org.unityconnect.companion`). The build scripts default to the original package; Preview and Preview Next are optional variants. Unity Phone owns all calling; Unity relays its data and events between your paired computers. Install **Unity Phone 1.0.1** for the approved original-package signer. [Phone setup](docs/phone-relay.md).
 
 Unity 0.1.52 adds separate remembered camera/microphone permissions for each pinned computer. Enable them once in Media; authorized Shizuku starts the normal Android sensor foreground service when Unity is closed, with Android permission checks, indicators and a Stop notification retained. Revocation, unpairing and connection loss stop capture.
 
@@ -113,3 +113,7 @@ Companion **0.1.24** adds **Sharing → Use phone as extended display**. With th
 Companion **0.1.33** adds [automatic clipboard text sync](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/clipboard-sync.md). Received text is applied immediately. For sending from other apps without changing keyboards, start Shizuku and allow Unity under **Sharing → Background clipboard access**. Non-root Shizuku must be restarted after a phone reboot.
 
 Enable **Features → Media → Phone camera / Phone microphone** to share sensors as native Linux laptop input devices. Start from Linux Media, approve on the phone, then select **Unity Phone Camera** or **Unity Phone Microphone** in other laptop apps. Sharing continues with Unity’s window closed. See [setup and validation limits](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/phone-inputs.md).
+
+## Relationship to other Unity projects
+
+The Android companion handles device discovery, pairing, permissions and transport for [Unity Linux](https://github.com/MukhilDharan5/Unity_Linux) and [Unity Windows](https://github.com/MukhilDharan5/Unity_Windows). [Unity Phone](https://github.com/MukhilDharan5/Unity_Phone) owns calls and contacts, and [Unity Messages](https://github.com/MukhilDharan5/Unity_Messages) owns SMS; the companion connects to their approved services. [Unity Gallery](https://github.com/MukhilDharan5/Unity/tree/main/Unity_Gallery) and [Unity WellBeing](https://github.com/MukhilDharan5/Unity/tree/main/Unity_WellBeing) use supported Linux and Android features. See the [Unity hub](https://github.com/MukhilDharan5/Unity) for the full project map.
